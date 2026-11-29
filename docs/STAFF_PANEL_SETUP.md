@@ -630,6 +630,14 @@ Cloudflare and passes the address's visitors to the panel. Nothing comes in thro
   grant: its table `panel_alerts` is made in `bsp_panel` when it starts.
 - **Updating to panel 0.12.0 (times without alert emails).** Nothing new on the game servers, no new grant and no new
   variable: update the panel as above.
+- **Updating to panel 0.13.0 with BSP-Server Utilities 0.29.0 (KITS on BSP-Core 1.29.1).** For the new KITS parts
+  (a refused stack named by its slot, the next time from BSP-Core, the note when another server's change at the same
+  moment won) each game server needs **BSP-Core 1.29.1** and **BSP-Server Utilities 0.29.0**. Both can go on one
+  server at a time (BSP-Core's protocol is still 26, this mod's still 14) and need no new modpack, grant or config
+  change. Then update the panel to 0.13.0 as above. A server still on older ones answers the KITS tab as 0.11.0 did.
+  Mod 0.29.0 also puts the server's address in its snapshot (Pterodactyl's `SERVER_IP` and `SERVER_PORT`), so server
+  alerts can check its port without an `ALERT_SERVERS` entry. A server whose allocation is 0.0.0.0 or 127.0.0.1 sends
+  none: keep it in `ALERT_SERVERS`, which always wins. Panel 0.13.0 also has 0.12.0's times without alerts.
 - **Times without alert emails.** On WORLDS, Admins and Owners add RESTART WINDOWS (for the scheduled restarts: the
   servers, the days, from and to in UK time), switch to MAINTENANCE (no alerts for 6 hours, then on again by itself
   with an email) or PAUSED (no alerts until someone presses RESUME ALERTS; asks first; emails when paused and resumed).

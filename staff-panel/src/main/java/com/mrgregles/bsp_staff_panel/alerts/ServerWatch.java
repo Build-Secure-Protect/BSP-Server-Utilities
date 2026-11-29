@@ -217,7 +217,7 @@ public final class ServerWatch {
             return; // older than what it said last (the same moment counts: a stop right after a snapshot)
         }
         lastAnyHeard = Math.max(lastAnyHeard, heardAt);
-        if (deaf != null) {
+        if (deaf != null && heardAt > deaf.lastHeard) { // only a snapshot newer than the silence ends it, never an old row read again (audit)
             Alert d = deaf;
             deaf = null;
             d.backServer = server;
@@ -302,10 +302,22 @@ public final class ServerWatch {
                 continue;
             }
             Watched w = a.kind == Kind.PANEL ? null : servers.get(key(a.server));
+            if (w == null && a.kind == Kind.NOT_BACK && now - a.lastHeard <= WATCH_FOR_MS) {
+                // seed left it out (its last row is a planned stop, D891), but it never came back: followed again, so its back
+                // email still goes (audit)
+                w = new Watched(a.server);
+                w.heardAt = a.lastHeard;
+                w.addr = a.addr;
+                w.stoppingAt = a.since;
+                servers.put(key(a.server), w);
+            }
             if (w != null && w.alert == null) {
                 w.alert = a;
                 if (a.kind == Kind.SLOW) {
                     w.slowSince = a.since;
+                }
+                if (a.emailedMs == 0 && !pending.contains(a)) {
+                    pending.add(a); // its email had not gone when the panel stopped (waiting to be grouped, or retrying): it goes now (audit)
                 }
             } else {
                 a.endedMs = now;
@@ -342,7 +354,7 @@ public final class ServerWatch {
             return true;
         });
         if (quiet != null) {
-            QuietTimes.State ended = quiet.expire(now);
+            QuietTimes.State ended = quiet.takeEnded(now); // also when a page's read noticed it first (audit)
             if (ended != null && outbox.ready()) { // maintenance ran out (D885)
                 outbox.send(letters.maintenanceEnded(ended, now), err -> {
                     if (err != null) {
@@ -364,10 +376,16 @@ public final class ServerWatch {
                     w.checking = false;
                     w.checkTimes.clear();
                 });
-                pending.forEach(p -> {
+                for (Alert p : new ArrayList<>(pending)) {
                     p.emailNote = "not emailed: alerts were turned off";
+                    Watched pw = p.kind == Kind.PANEL ? null : servers.get(key(p.server));
+                    if (pw != null && pw.alert == p) { // ended, so the server is checked again once alerts are back on (audit)
+                        p.note = "alerts were turned off before its email went";
+                        p.endedMs = now;
+                        pw.alert = null;
+                    }
                     saver.save(p.row());
-                });
+                }
                 pending.clear();
                 flush(now);
                 return due;
@@ -412,7 +430,7 @@ public final class ServerWatch {
                 continue;
             }
             if (w.stoppingAt > 0) {
-                if (w.alert == null && now - w.stoppingAt >= GRACE_MS) {
+                if ((w.alert == null || w.alert.kind == Kind.SLOW) && now - w.stoppingAt >= GRACE_MS) { // a slow server restarted that never came back (audit)
                     due.add(new Knock(w.server, w.heardAt, true, address(w)));
                 }
                 continue;
@@ -444,8 +462,13 @@ public final class ServerWatch {
                 continue; // it spoke meanwhile, the panel went deaf, or alerts went off: the knock says nothing now
             }
             if (k.notBack) {
-                if (w.stoppingAt == 0 || w.alert != null) {
+                if (w.stoppingAt == 0 || w.alert != null && w.alert.kind != Kind.SLOW) {
                     continue;
+                }
+                if (w.alert != null) { // it was slow, then stopped and never came back: that one ends here (audit)
+                    w.alert.note = "then it stopped and did not come back";
+                    end(w.alert, now, false);
+                    w.alert = null;
                 }
                 Alert a = newAlert(w.server, Kind.NOT_BACK, w.stoppingAt, now);
                 fill(a, w, e.getValue(), k.address);

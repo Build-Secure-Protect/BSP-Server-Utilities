@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-11-29
+
+Needs BSP-Server Utilities 0.29.0 and BSP-Core 1.29.1 on the game servers for the new KITS parts; with older ones the tab works as in 0.11.0. With mod 0.29.0 each server also says where it can be reached, so server alerts can tell frozen from crashed without an `ALERT_SERVERS` entry. Includes 0.12.0's times without alerts.
+
+### Added
+- KITS: a stack the game refuses is outlined in red in the editor, with a "Not saved" line naming the slot and item and PUT BACK AS SAVED; the list is kept to fix (take the stack out or change it) and never sent again as it was. A refused icon outlines the icon box. (D871, D872)
+- KITS: when another server changed a kit at the same moment as your change, so yours did not land, the kit is read again and a gold line says so on its page and in the editor ("Changed on another server at the same moment: this is the kit now; your change did not land."), or on the grid for a delete that did not land or a kit deleted meanwhile. It is shown to whoever made the change for ten minutes or until OK, and the panel's log has a line by them. (D874)
+- A player's KITS: the next time reads "Again in 4 d 23 h · 3 Dec, 14:00", from BSP-Core's own reckoning. (D873)
+
+### Changed
+- KITS and SHOPS: while the game servers are still reading after a restart, the line says the tab tries again every minute and that a failed first read can take up to five minutes to catch up. (D878)
+
+### Fixed
+- Server alerts: the "back on after 6 hours of maintenance" email went missing when a page noticed the end of maintenance before the watch did.
+- Server alerts: a server that stopped on purpose and never came back lost its open alert (and its back email) when the panel restarted.
+- Server alerts: a server with an open "very slow" alert that was restarted and never came back raised no alert.
+- Server alerts: an alert whose email had not gone yet (waiting to be grouped, or retrying) was lost on a panel restart; one waiting when alerts were turned off stayed open, so the server was never checked again. Now the first is sent after the restart, and the second is ended so the server is checked again once alerts are on.
+- Server alerts: the test email and an alert email sent at the same moment could break each other's connection.
+- Server alerts: an old row read again from the servers' table could end the "cannot hear any server" alert.
+- Server alerts: one-date restart windows are removed once their date has passed, so they never fill the limit of 50.
+- KITS: for 15 seconds after a change, reads go through the server that took it, and a read older than your own last change is read again, so a stale copy is never built on and saved over that change.
+- KITS: a list of stacks queued behind another save was sent twice.
+- KITS: a refused change by one admin no longer hides who made the change before it, so a clash still reaches the right person; a gift or a reset no longer hides the next change made in game.
+- KITS: an old clash no longer clears a later "Saved." or "Deleted."; saving the contents no longer clears a refused icon's mark.
+
 ## [0.12.0] - 2026-11-29
 
 Times without alert emails: restart windows, maintenance mode and pausing alerts. Nothing new on the game servers and

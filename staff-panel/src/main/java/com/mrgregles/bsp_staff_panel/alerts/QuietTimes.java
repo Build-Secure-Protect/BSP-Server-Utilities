@@ -86,7 +86,19 @@ public final class QuietTimes {
         state = new State(Mode.ON, now, 0, "");
         save();
         log(now, "panel", "maintenance mode ended by itself after 6 hours (turned on by " + ended.by + "); server alerts are on");
+        endedUntaken = ended;
         return ended;
+    }
+
+    /** Maintenance that ran out and whose email is not sent yet: kept until the watch takes it, whoever noticed it ran out (audit). */
+    private State endedUntaken;
+
+    /** The maintenance that ran out since the last call, once (D885: the watch emails it); null when none. */
+    public synchronized State takeEnded(long now) {
+        expire(now);
+        State e = endedUntaken;
+        endedUntaken = null;
+        return e;
     }
 
     /** The end of the restart window this server is in now, or 0 when it is in none (D881). */
@@ -195,6 +207,7 @@ public final class QuietTimes {
         if (id != 0 && !windows.containsKey(id)) {
             throw new Refused("That window was removed meanwhile.");
         }
+        forgetPastDates(clock.getAsLong());
         if (id == 0 && windows.size() >= MAX_WINDOWS) {
             throw new Refused("At most " + MAX_WINDOWS + " restart windows: remove one first.");
         }
@@ -267,6 +280,28 @@ public final class QuietTimes {
         windows.put(id, row);
         log(now, whoEmail, (changed ? "changed" : "added") + " restart window " + describe(row));
         return id;
+    }
+
+    /** One-date windows whose date (and the night after it) has passed are removed, so they never fill the limit (audit). */
+    private void forgetPastDates(long now) {
+        LocalDate yesterday = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().minusDays(1);
+        for (AlertWindowRow w : List.copyOf(windows.values())) {
+            LocalDate d;
+            try {
+                d = w.onDate().isBlank() ? null : LocalDate.parse(w.onDate());
+            } catch (RuntimeException e) {
+                d = null;
+            }
+            if (d != null && d.isBefore(yesterday)) {
+                try {
+                    store.removeAlertWindow(w.id());
+                    windows.remove(w.id());
+                    log(now, "panel", "removed restart window " + describe(w) + ": its date has passed");
+                } catch (Exception e) {
+                    System.err.println("[panel] server alerts: a past restart window could not be removed (" + e.getMessage() + ")");
+                }
+            }
+        }
     }
 
     public synchronized void removeWindow(String whoEmail, String idText) throws Refused {

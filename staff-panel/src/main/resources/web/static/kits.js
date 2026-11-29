@@ -4,7 +4,9 @@
 // COPY (K5, made off), the switch, GIVE TO… and DELETE with two confirms (K6, D864, D865), and on a computer the editor
 // (K3, K4): the item browser, the contents as a list of stacks, a drawer with KIT and WHO AND WHERE. Every rank reads
 // (D839); Admins and Owners change, each change with the stamp the kit was read at. Servers with kits switched off are
-// named above the grid (D863). Text from the network is set with textContent only.
+// named above the grid (D863). From BSP-Core 1.29.1 (SU-177): a refused stack is outlined in red with "Not saved" and
+// PUT BACK AS SAVED (D871, D872), and a change another server's change replaced at the same moment gets a gold line on the
+// kit's page and in the editor (D874). Text from the network is set with textContent only.
 
 const KitsTab = (() => {
   const FILTERS = ["All", "On", "Off", "In the browser", "Hidden", "First join", "Free"];
@@ -12,7 +14,8 @@ const KitsTab = (() => {
   const ITEMS_WAIT_MS = 2500; // item changes made close together go as one save (ten changes a minute per staff member)
   const RETRY_MS = 10000; // the panel's own "ten a minute" refusal: the contents wait and go again
   const st = { view: "grid", grid: null, gridErr: "", q: "", filter: "All", id: null, page: null, pageErr: "", readAt: 0, tok: 0, msg: null,
-    armed: { key: "", at: 0 }, tab: "KIT", sel: null, ownUntil: 0 };
+    armed: { key: "", at: 0 }, tab: "KIT", sel: null, ownUntil: 0, bad: null, badOther: null, clashSeen: new Set(), clashKnown: new Set() };
+  // st.bad: a list of stacks the game refused (kept in the editor, D871); st.badOther: the icon (row -1) or a saved stack (audit: apart, so one never drops the other)
   const ed = { q: "", tab: -1, typed: "", draft: null, sent: null, timer: null, changes: 0, saving: false };
   const ownRefusal = (m) => !!m && (m.startsWith("That is ") && m.includes(" in a minute") || m.startsWith("The panel is waiting"));
   let host = null;
@@ -28,6 +31,9 @@ const KitsTab = (() => {
     return [d ? d + " d" : "", h ? h + " h" : "", !d && m ? m + " min" : ""].filter(Boolean).join(" ") || sec + " s";
   }
   const when = (ms) => new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const soon = (ms) => new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); // "3 Dec, 14:00"
+  // D873: when a player may take a kit again (the game server's "again": -1 never, 0 now, else the time)
+  const againText = (at, now) => at < 0 ? "Never again (once only)" : at <= now ? "Any time" : "Again in " + span(Math.round((at - now) / 1000)) + " · " + soon(at);
   const cap = (s) => String(s || "").charAt(0).toUpperCase() + String(s || "").slice(1);
   const timing = (k) => k.once ? "Once" : k.cooldownSeconds > 0 ? "Every " + span(k.cooldownSeconds) : "Any time";
   const priceText = (k) => k.price > 0 ? num(k.price) + " pieces" : "Free";
@@ -76,18 +82,75 @@ const KitsTab = (() => {
     const tok = ++st.tok;
     const r = await call("/api/kits/grid", { refresh: !!refresh });
     if (tok !== st.tok) return;
-    if (r.ok) { st.grid = r; st.gridErr = ""; st.readAt = Date.now(); } else st.gridErr = r.message || "The kits could not be read.";
+    if (r.ok) {
+      st.grid = r; st.gridErr = ""; st.readAt = Date.now();
+      const fresh = freshClashes(r.clashes); // always marked known, so an old clash never clears a later message (audit)
+      if (st.msg && st.msg.ok && fresh.some((x) => x.gone || x.mine === "delete")) st.msg = null; // "Deleted." no longer holds
+    } else st.gridErr = r.message || "The kits could not be read.";
     draw();
   }
   async function loadKit(refresh) {
     const id = st.id, tok = ++st.tok;
     const r = await call("/api/kits/kit", { id, refresh: !!refresh });
     if (tok !== st.tok || st.id !== id) return;
-    if (r.ok) { st.page = r; st.pageErr = ""; st.readAt = Date.now(); if (!ed.timer && !ed.saving) ed.draft = null; } else st.pageErr = r.message || "The kit could not be read.";
+    if (r.ok && r.kit) {
+      const m = own.get(id);
+      if (m && r.kit.edited !== m.newest && m.stamps.has(r.kit.edited) && (st.staleTries || 0) < 3) { // older than the panel's own last change (audit)
+        st.staleTries = (st.staleTries || 0) + 1;
+        setTimeout(() => { if (st.id === id) loadKit(true); }, 1500);
+        return;
+      }
+      st.staleTries = 0;
+    }
+    if (r.ok) {
+      const b = st.bad, o = st.badOther;
+      if (b && b.id === id && r.kit && r.kit.edited !== b.edited) { // changed since it was refused: the kit as it is now (D871)
+        if (b.items && ed.draft === b.items) ed.draft = null;
+        st.bad = null;
+      }
+      if (o && o.id === id && r.kit && r.kit.edited !== o.edited) st.badOther = null;
+      st.page = r; st.pageErr = ""; st.readAt = Date.now(); if (!ed.timer && !ed.saving && !refusedDraft()) ed.draft = null;
+      const fresh = freshClashes(r.clashes);
+      if (st.msg && st.msg.ok && fresh.some((x) => x.kit === id)) st.msg = null; // "Saved." no longer holds (D874)
+    } else { st.pageErr = r.message || "The kit could not be read."; st.page = r.clashes ? { clashes: r.clashes } : st.page && st.page.kit && st.page.kit.id === id ? st.page : null; }
     draw();
   }
-  function open(id, view) { flushItems(); st.view = view || "kit"; st.sel = null; st.armed = { key: "", at: 0 }; st.id = id; st.page = null; st.pageErr = ""; ed.draft = null; draw(); loadKit(false); }
-  function back() { flushItems(); st.view = "grid"; st.id = null; st.page = null; st.msg = null; draw(); loadGrid(false); }
+  function open(id, view) { flushItems(); st.view = view || "kit"; st.sel = null; st.armed = { key: "", at: 0 }; st.id = id; st.page = null; st.pageErr = ""; ed.draft = null; st.bad = null; st.badOther = null; draw(); loadKit(false); }
+  function back() { flushItems(); st.view = "grid"; st.id = null; st.page = null; st.msg = null; ed.draft = null; st.bad = null; st.badOther = null; draw(); loadGrid(false); }
+  // a list the game refused (D871): kept in the editor, never sent again as it is
+  const refusedDraft = () => !!(st.bad && st.bad.items && ed.draft && ed.draft === st.bad.items);
+  // D871, D872: the refused stack's or icon's "Not saved" line, with PUT BACK AS SAVED for a refused list
+  function badLine(box, k) {
+    [st.bad, st.badOther].forEach((b) => {
+      if (!b || !k || b.id !== k.id) return;
+      const line = el("div", "ktbad");
+      line.appendChild(el("span", "grow", "Not saved. " + b.message));
+      if (b.items) line.appendChild(key("PUT BACK AS SAVED", "ghost", () => { if (ed.draft === b.items) ed.draft = null; st.bad = null; st.sel = null; draw(); }));
+      box.appendChild(line);
+    });
+  }
+  const iconBad = (k) => !!(st.badOther && st.badOther.id === k.id && st.badOther.row === -1);
+  // the clashes not seen in an earlier read: only those say an earlier "Saved." or "Deleted." no longer holds (audit)
+  function freshClashes(list) {
+    const out = (list || []).filter((x) => !st.clashKnown.has(clashKey(x)));
+    (list || []).forEach((x) => st.clashKnown.add(clashKey(x)));
+    if (st.clashKnown.size > 200) st.clashKnown.clear();
+    return out;
+  }
+  // D874: the gold line, for whoever made the change, until they close it
+  const clashKey = (x) => x.kit + "|" + x.at;
+  function clashLine(box, list, id) {
+    // on the grid: a kit gone, and a delete that did not land (whoever deleted it is on the grid by then)
+    (list || []).filter((x) => (id == null ? x.gone || x.mine === "delete" : x.kit === id) && !st.clashSeen.has(clashKey(x))).slice(-1).forEach((x) => {
+      const line = el("div", "gold ktclash");
+      const words = x.gone && x.mine !== "delete" ? "Kit " + x.kit + " was deleted on another server at the same moment: your change did not land."
+        : id == null ? "Kit " + x.kit + " was changed on another server at the same moment: your delete did not land, so it was not deleted."
+        : "Changed on another server at the same moment: this is the kit now; your change did not land" + (x.mine === "delete" ? ", so it was not deleted." : ".");
+      line.appendChild(el("span", "grow", words));
+      line.appendChild(key("OK", "ghost", () => { st.clashSeen.add(clashKey(x)); draw(); }));
+      box.appendChild(line);
+    });
+  }
 
   // ---------------------------------------------------------------- drawing
   function draw() {
@@ -96,7 +159,7 @@ const KitsTab = (() => {
     const a = document.activeElement, typing = a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.dataset.keep && host.contains(a) ? [a.dataset.keep, a.value] : null;
     host.textContent = "";
     const box = el("div", "wdpage shpage ktpage"); host.appendChild(box);
-    if (st.view === "grid") drawGrid(box); else if (st.view === "edit" && st.page && onComputer()) drawEditor(box); else drawKit(box);
+    if (st.view === "grid") drawGrid(box); else if (st.view === "edit" && st.page && st.page.kit && onComputer()) drawEditor(box); else drawKit(box);
     give(h);
     if (typing) { const n = [...host.querySelectorAll("input,textarea")].find((x) => x.dataset.keep === typing[0]); if (n) { if (n.value !== typing[1]) n.value = typing[1]; n.focus(); } }
   }
@@ -130,6 +193,7 @@ const KitsTab = (() => {
     head.appendChild(q);
     head.appendChild(adminMark(key("+ NEW KIT", "pri", () => newKit())));
     box.appendChild(head);
+    if (st.grid) clashLine(box, st.grid.clashes, null); // D874: a kit gone, or a delete that did not land
     flash(box);
     const chips = el("div", "wdchips");
     FILTERS.forEach((f) => {
@@ -212,13 +276,19 @@ const KitsTab = (() => {
     const g = el("div", "ktslots" + (opts.small ? " sm" : ""));
     const items = opts.items || k.items || [];
     for (let i = 0; i < max; i++) {
-      const it = items[i], s = el(opts.editing ? "button" : "span", "ktslot" + (it ? "" : " e") + (opts.editing && st.sel === i && it ? " sel" : ""));
+      const it = items[i];
+      // in the editor the refused list's stack; on the page (the saved list) a saved stack refused with another change
+      const why = opts.editing && st.bad && st.bad.id === k.id && st.bad.row === i ? st.bad
+        : !refusedDraft() || !opts.editing ? (st.badOther && st.badOther.id === k.id && st.badOther.row === i ? st.badOther : null) : null;
+      const bad = !!it && !!why;
+      const s = el(opts.editing ? "button" : "span", "ktslot" + (it ? "" : " e") + (opts.editing && st.sel === i && it ? " sel" : "") + (bad ? " bad" : ""));
       if (opts.editing) s.type = "button";
       if (it) {
         s.appendChild(pic(it.item, opts.small ? 18 : 28));
         if (it.count > 1) s.appendChild(el("span", "ktn", String(it.count)));
         s.title = itemName(it.item) + " × " + it.count + "\n" + it.item + (it.nbt ? "\n" + (it.nbt.length > 300 ? it.nbt.slice(0, 300) + "…" : it.nbt) : "");
-        s.setAttribute("aria-label", itemName(it.item) + " × " + it.count);
+        s.setAttribute("aria-label", itemName(it.item) + " × " + it.count + (bad ? ", not saved" : ""));
+        if (bad) s.title = "Not saved: " + why.message + "\n" + s.title;
       }
       if (opts.editing) editSlot(s, i, it, items);
       g.appendChild(s);
@@ -228,7 +298,7 @@ const KitsTab = (() => {
   }
   function browserCard(k, c) {
     const card = el("div", "ktmc");
-    const ic = el("span", "ic"); ic.appendChild(pic(iconOf(k), 32)); card.appendChild(ic);
+    const ic = el("span", "ic" + (iconBad(k) ? " bad" : "")); ic.appendChild(pic(iconOf(k), 32)); card.appendChild(ic);
     const tx = el("span", "tx");
     tx.appendChild(el("span", "t1", k.name || k.id));
     if (k.description) tx.appendChild(el("span", "t2", k.description));
@@ -261,9 +331,11 @@ const KitsTab = (() => {
       head.appendChild(edit);
     }
     box.appendChild(head);
-    flash(box);
+    if (!k || !(st.bad && st.bad.id === k.id) && !(st.badOther && st.badOther.id === k.id)) flash(box); // a refusal is said in its red line
+    if (p) clashLine(box, p.clashes, st.id);
     if (st.pageErr) box.appendChild(el("div", "err", st.pageErr));
-    if (!p) { if (!st.pageErr) box.appendChild(el("div", "note", "Reading the kit…")); return; }
+    if (!p || !k) { if (!st.pageErr) box.appendChild(el("div", "note", "Reading the kit…")); return; }
+    badLine(box, k);
     offStrip(box, p.off);
     offBar(box, k);
     if (lockedFor(k)) box.appendChild(el("div", "shwarn", missingWords(p.server) + " It can still be deleted here."));
@@ -345,6 +417,19 @@ const KitsTab = (() => {
       const m = own.get(body.id) || { stamps: new Set(), newest: 0 };
       if (m.stamps.size > 200) m.stamps.clear();
       m.stamps.add(sentWith); m.stamps.add(r.edited); m.newest = r.edited; own.set(body.id, m);
+    }
+    if (!r.ok && typeof r.row === "number" && r.row >= -1) { // BSP-Core 1.29.1 names the refused stack, or the icon (-1)
+      const b = { id: body.id, row: r.row, edited: typeof r.edited === "number" && r.edited > 0 ? r.edited : stamp(), message: r.message || "It was refused." };
+      if (path === "/api/kits/items") st.bad = Object.assign(b, { items: body.items }); else st.badOther = b;
+    } else if (r.ok) {
+      if (st.bad && st.bad.id === body.id) {
+        if (path === "/api/kits/items") st.bad = null; // what was refused is saved now
+        else if (typeof r.edited === "number") st.bad.edited = r.edited; // another field saved: the refused list stays in the editor
+      }
+      if (st.badOther && st.badOther.id === body.id) {
+        if (path === "/api/kits/items" && st.badOther.row >= 0 || path === "/api/kits/icon" && st.badOther.row === -1) st.badOther = null;
+        else if (typeof r.edited === "number") st.badOther.edited = r.edited;
+      }
     }
     if (r.ok && typeof r.edited === "number" && st.page && st.page.kit && st.page.kit.id === body.id) st.page.kit.edited = r.edited;
     if (r.ok && typeof r.edited === "number" && st.grid) st.grid.kits.forEach((x) => { if (x.id === body.id) x.edited = r.edited; });
@@ -473,6 +558,7 @@ const KitsTab = (() => {
   function edit(list) {
     const max = (st.page.choices && st.page.choices.maxItems) || 36;
     if (list.length > max) { say("A kit holds at most " + max + " stacks.", false); draw(); return; }
+    if (st.bad && st.bad.items) st.bad = null; // changed again: the list goes as a new save
     ed.draft = list; ed.changes++;
     if (ed.timer) clearTimeout(ed.timer);
     ed.timer = setTimeout(flushItems, ITEMS_WAIT_MS);
@@ -480,18 +566,19 @@ const KitsTab = (() => {
   }
   function flushItems() {
     if (ed.timer) { clearTimeout(ed.timer); ed.timer = null; }
-    if (!ed.draft || !st.page || !st.page.kit || ed.draft === ed.sent) return; // nothing new, or this very list is on its way (audit)
+    if (!ed.draft || !st.page || !st.page.kit || ed.draft === ed.sent || refusedDraft()) return; // nothing new, this very list on its way (audit), or refused (D871)
     const list = ed.draft, one = ed.changes === 1, id = st.page.kit.id;
-    ed.changes = 0; ed.saving = true; ed.sent = list;
+    ed.changes = 0; ed.saving = true; ed.sent = list; ed.inFlight = (ed.inFlight || 0) + 1;
     change("/api/kits/items", { id, items: list, edited: stamp(), one }, (r) => {
-      ed.saving = false; ed.sent = null;
+      ed.inFlight--; ed.saving = ed.inFlight > 0;
+      if (ed.sent === list) ed.sent = null; // another list queued behind this one is still on its way: never sent twice (audit)
       const same = st.page && st.page.kit && st.page.kit.id === id;
       if (!r.ok && ownRefusal(r.message) && same && ed.draft === list) { // the panel's own allowance: keep the contents, go again shortly
         ed.timer = setTimeout(flushItems, RETRY_MS); draw(); return;
       }
       if (same && r.ok) st.page.kit.items = list;
-      if (same && ed.draft === list) ed.draft = null; // a newer edit made meanwhile stays, and goes on its own timer
-      if (same && ed.draft && !ed.timer) ed.timer = setTimeout(flushItems, ITEMS_WAIT_MS);
+      if (same && ed.draft === list && !refusedDraft()) ed.draft = null; // a newer edit made meanwhile stays, and goes on its own timer; a refused list stays (D871)
+      if (same && ed.draft && ed.draft !== ed.sent && !ed.timer && !refusedDraft()) ed.timer = setTimeout(flushItems, ITEMS_WAIT_MS);
       loadKit(false);
     });
   }
@@ -520,11 +607,13 @@ const KitsTab = (() => {
     const head = el("div", "wdhead");
     head.appendChild(crumb(k, "EDIT"));
     head.appendChild(el("span", "grow"));
-    head.appendChild(el("span", "mu wdsmall", ed.timer || ed.saving ? "Saving…" : "Saved"));
+    head.appendChild(el("span", "mu wdsmall" + (refusedDraft() ? " ktnotsaved" : ""), ed.timer || ed.saving ? "Saving…" : refusedDraft() ? "Not saved" : "Saved"));
     head.appendChild(stateSwitch(k, p));
     head.appendChild(key("DONE", "pri", () => { flushItems(); st.view = "kit"; st.sel = null; st.msg = null; draw(); }));
     box.appendChild(head);
-    flash(box);
+    clashLine(box, p.clashes, k.id);
+    if (!(st.bad && st.bad.id === k.id) && !(st.badOther && st.badOther.id === k.id)) flash(box); // the refusal is said once, in the red line
+    badLine(box, k);
     offStrip(box, p.off);
     offBar(box, k);
     if (lockedFor(k)) { box.appendChild(el("div", "shwarn", missingWords(p.server))); return; }
@@ -632,7 +721,7 @@ const KitsTab = (() => {
     desc.addEventListener("input", () => { left.textContent = desc.value.length + "/80"; });
     desc.addEventListener("change", () => { if (desc.value.trim() !== (k.description || "")) set("description", desc.value.trim()); });
     body.appendChild(field("DESCRIPTION (AS THE BROWSER SHOWS IT)", desc, left));
-    const iconRow = el("div", "wdtrow ktdrop");
+    const iconRow = el("div", "wdtrow ktdrop" + (iconBad(k) ? " bad" : "")); // D871: the refused icon
     iconRow.appendChild(pic(iconOf(k), 24));
     iconRow.appendChild(el("span", "grow", k.icon && k.icon.item ? itemName(k.icon.item) : "The first item (" + ((k.items || [])[0] ? itemName(k.items[0].item) : "none yet") + ")"));
     iconRow.addEventListener("dragover", (e) => { e.preventDefault(); iconRow.classList.add("drop"); });
@@ -733,7 +822,7 @@ const KitsTab = (() => {
       else {
         bits.push("Taken " + x.count + (x.count === 1 ? " time" : " times") + (x.lastMs > 0 ? ", last " + ago(now - x.lastMs) : ""));
         if (x.owed > 0) bits.push(x.owed + " waiting");
-        if (typeof x.again === "number") bits.push(x.again < 0 ? "Never again (once only)" : x.again <= now ? "Any time" : "Again in " + span(Math.round((x.again - now) / 1000)));
+        if (typeof x.again === "number") bits.push(againText(x.again, now)); // D873
       }
       nm.appendChild(el("div", "mu wdsmall", bits.join(" · ")));
       row.appendChild(nm);
@@ -810,17 +899,20 @@ const KitsTab = (() => {
   function unmount(main) { if (host && host === main) { flushItems(); host = null; } }
   function home() { flushItems(); st.view = "grid"; st.id = null; st.page = null; }
   // every live tick: a server's kitsAt moved (a kit changed, D845), or a minute since the last read: read again
-  const seenAt = new Map();
+  const seenAt = new Map(), clashAt = new Map();
   function onLive(live) {
-    let moved = false;
+    let moved = false, clash = false;
     (live && live.servers || []).forEach((s) => {
+      const k = s.server.toLowerCase();
+      if (typeof s.kitClashAt === "number") { const was = clashAt.get(k); clashAt.set(k, s.kitClashAt); if (was !== s.kitClashAt) clash = true; } // D874
       if (typeof s.kitsAt !== "number") return;
-      const k = s.server.toLowerCase(), was = seenAt.get(k);
+      const was = seenAt.get(k);
       seenAt.set(k, s.kitsAt);
       if (was !== undefined && was !== s.kitsAt) moved = true;
     });
     if (!host) return;
     if (moved && st.ownUntil && Date.now() < st.ownUntil) moved = false; // the page's own change, already read again
+    if (clash) moved = true; // another server's change replaced one just made: read it, even right after the page's own (D874)
     if (ed.timer || ed.saving) return; // contents waiting to be saved: never read over them
     const a = document.activeElement;
     if (st.view === "edit" && a && host.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && !moved) return; // not while someone types

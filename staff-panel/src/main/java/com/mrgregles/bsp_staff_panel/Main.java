@@ -228,7 +228,13 @@ public final class Main {
                 .withBounties(new com.mrgregles.bsp_staff_panel.market.BountyDesk(feed, () -> marketActions, System::currentTimeMillis))
                 .withRegions(regions)
                 .withShops(shopDesk)
-                .withKits(new com.mrgregles.bsp_staff_panel.kits.KitDesk(feed, () -> marketActions, System::currentTimeMillis)) // SU-172
+                .withKits(new com.mrgregles.bsp_staff_panel.kits.KitDesk(feed, () -> marketActions, System::currentTimeMillis).withLog(line -> { // SU-172; SU-177: a clash's line (D874)
+                    try {
+                        store.log(line);
+                    } catch (Exception e) {
+                        System.out.println("A kit clash could not be written to the panel's log: " + e);
+                    }
+                }))
                 .withAlerts(alerts)
                 .withTotems(totems).withPlayerTalk(playerTalk)
                 .withOffline(new com.mrgregles.bsp_staff_panel.players.OfflineDesk(store, feed, System::currentTimeMillis, seenKey)).start();

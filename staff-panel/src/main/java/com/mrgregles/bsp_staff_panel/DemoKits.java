@@ -12,16 +12,26 @@ import java.util.UUID;
 
 /**
  * Made-up kits for {@code --demo} (SU-172), answering the {@code kit_*} actions as a game server with BSP-Server
- * Utilities 0.28 and BSP-Core 1.27.2 would ({@code docs/API.md} "Kits"): free and paid kits, once-only and waiting ones,
+ * Utilities 0.29 and BSP-Core 1.29.1 would ({@code docs/API.md} "Kits"): free and paid kits, once-only and waiting ones,
  * ranks from a ladder, a first-join kit, one hidden from the browser, one off holding items from a mod the server lacks,
  * and players' records with kits owed. Kits are switched off on Stormfall (D863). Item ids are ones the demo's item
- * pictures hold. Nothing reaches a game server.
+ * pictures hold. Nothing reaches a game server. SU-177: a Barrier or Shatter Totem in a kit's contents or as its icon is refused by its row
+ * (D872), and a description starting "clash" (or a delete of a kit whose description does) is replaced three seconds later
+ * by "another server" at the same moment, listed in the answering server's {@code kitClash} (D874).
  */
 final class DemoKits {
     private static Map<String, JsonObject> kits;
     private static final Map<String, List<JsonObject>> RECORDS = new LinkedHashMap<>();
     static final String OFF_SERVER = "Stormfall";
     private static volatile long changedAt;
+    /** D874 in the demo: changes another server replaces a moment later, and the clashes listed for a minute. */
+    private record Pending(long due, String server, JsonObject before, boolean deleting) {
+    }
+
+    private static final List<Pending> PENDING = new ArrayList<>();
+    private static final List<JsonObject> CLASHES = new ArrayList<>();
+    static final long CLASH_AFTER_MS = 3_000L, CLASH_KEPT_MS = 60_000L;
+    private static final String RULES = " was refused: an item this server does not know, more than a stack, data too long or too deep, an InventorySync placeholder, or a Shatter Totem or credit ticket inside another item.";
 
     private DemoKits() {
     }
@@ -31,11 +41,53 @@ final class DemoKits {
         kits = null;
         RECORDS.clear();
         changedAt = 0;
+        PENDING.clear();
+        CLASHES.clear();
     }
 
     /** The snapshot's {@code kitsAt} (D845): when a demo kit last changed, 0 when none has. */
     static long changedAt() {
+        tick(System.currentTimeMillis());
         return changedAt;
+    }
+
+    /** The snapshot's {@code kitClash} for {@code server} (D874): what "another server" replaced in the last minute. */
+    static synchronized JsonArray clashes(String server, long now) {
+        tick(now);
+        JsonArray a = new JsonArray();
+        CLASHES.stream().filter(c -> c.get("server").getAsString().equals(server)).forEach(c -> {
+            JsonObject o = c.deepCopy();
+            o.remove("server");
+            a.add(o);
+        });
+        return a;
+    }
+
+    /** Lands the other server's change for each pending clash that is due. */
+    static synchronized void tick(long now) {
+        CLASHES.removeIf(c -> now - c.get("at").getAsLong() > CLASH_KEPT_MS);
+        for (Pending p : new ArrayList<>(PENDING)) {
+            if (now < p.due()) {
+                continue;
+            }
+            PENDING.remove(p);
+            if (kits == null) {
+                continue;
+            }
+            JsonObject back = p.before().deepCopy();
+            back.addProperty("description", "Clash: changed on another server"); // still "clash": a delete of it clashes too
+            back.addProperty("edited", Math.max(back.get("edited").getAsLong() + 1, now));
+            kits.put(back.get("id").getAsString(), back); // the other server's change won: its copy, the kit back if it was deleted
+            changedAt = Math.max(changedAt + 1, now);
+            JsonObject c = new JsonObject();
+            c.addProperty("kit", back.get("id").getAsString());
+            c.addProperty("name", back.get("name").getAsString());
+            c.addProperty("at", now);
+            c.addProperty("mine", p.deleting() ? "delete" : "change");
+            c.addProperty("gone", false);
+            c.addProperty("server", p.server());
+            CLASHES.add(c);
+        }
     }
 
     /** The answer to a kit action: {ok, message, data}; null when {@code what} is not one. */
@@ -53,7 +105,7 @@ final class DemoKits {
                 JsonArray a = new JsonArray();
                 kits.values().forEach(k -> a.add(k.deepCopy()));
                 d.add("kits", a);
-                d.addProperty("version", 3);
+                d.addProperty("version", 4);
                 d.addProperty("kitsOn", !OFF_SERVER.equals(server));
                 yield done(true, "kits", d);
             }
@@ -64,22 +116,33 @@ final class DemoKits {
                 }
                 JsonObject d = new JsonObject();
                 d.add("kit", k.deepCopy());
-                d.addProperty("version", 3);
+                d.addProperty("version", 4);
                 yield done(true, "kit", d);
             }
             case "kit_choices" -> done(true, "choices", choices(server));
             case "kit_records" -> records(str(act, "player"));
             case "kit_create" -> changed(create(id, str(act, "name")));
             case "kit_copy" -> changed(copy(id, str(act, "newId"), str(act, "name")));
-            case "kit_set" -> changed(set(act, id));
+            case "kit_set" -> changed(clashLater(id, server, false, () -> set(act, id), "description".equals(str(act, "field"))
+                    && act.get("value") != null && act.get("value").isJsonPrimitive() && act.get("value").getAsString().toLowerCase().startsWith("clash")));
             case "kit_items" -> changed(items(act, id));
             case "kit_icon" -> changed(icon(act, id));
             case "kit_enable" -> changed(enable(act, id));
-            case "kit_delete" -> changed(delete(act, id));
+            case "kit_delete" -> changed(clashLater(id, server, true, () -> delete(act, id), kits.containsKey(id) && kits.get(id).get("description").getAsString().toLowerCase().startsWith("clash")));
             case "kit_give" -> give(id, str(act, "player"));
             case "kit_reset" -> reset(act, id, str(act, "player"));
             default -> done(false, "This server does not know that kit action; is it on the same version as the panel?", null);
         };
+    }
+
+    /** The change made; when {@code clash}, "another server" replaces it {@link #CLASH_AFTER_MS} later (D874). */
+    private static JsonObject clashLater(String id, String server, boolean deleting, java.util.function.Supplier<JsonObject> change, boolean clash) {
+        JsonObject before = kits.containsKey(id) ? kits.get(id).deepCopy() : null;
+        JsonObject answer = change.get();
+        if (clash && before != null && answer.get("ok").getAsBoolean()) {
+            PENDING.add(new Pending(System.currentTimeMillis() + CLASH_AFTER_MS, server, before, deleting));
+        }
+        return answer;
     }
 
     private static JsonObject changed(JsonObject answer) {
@@ -108,7 +171,7 @@ final class DemoKits {
         c.addProperty("kitsOn", !OFF_SERVER.equals(server));
         JsonObject d = new JsonObject();
         d.add("choices", c);
-        d.addProperty("version", 3);
+        d.addProperty("version", 4);
         return d;
     }
 
@@ -132,6 +195,17 @@ final class DemoKits {
             default -> "BSP-Core refused it (" + key + ").";
         };
         return done(false, why, d);
+    }
+
+    /** BSP-Core 1.29.1's bad_item with its row (D872), worded as the mod words it. */
+    private static final Map<String, String> REFUSED = Map.of("minecraft:barrier", "Barrier", "bsp_core:shatter_totem", "Shatter Totem");
+
+    private static JsonObject badRow(JsonObject k, int row, String name) {
+        JsonObject d = new JsonObject();
+        d.addProperty("kit", k.get("id").getAsString());
+        d.addProperty("edited", k.get("edited").getAsLong());
+        d.addProperty("row", row);
+        return done(false, row < 0 ? "The icon" + RULES : "Slot " + (row + 1) + " (" + name + ")" + RULES, d);
     }
 
     private static JsonObject saved(JsonObject k, String message, int owed) {
@@ -233,6 +307,11 @@ final class DemoKits {
         if (rows.size() > 36) {
             return refused("too_many_items", kits.get(id));
         }
+        for (int i = 0; i < rows.size(); i++) { // a Barrier or a Shatter Totem stands for an item BSP-Core refuses (D872)
+            if (REFUSED.containsKey(str(rows.get(i).getAsJsonObject(), "item"))) {
+                return badRow(kits.get(id), i, REFUSED.get(str(rows.get(i).getAsJsonObject(), "item")));
+            }
+        }
         JsonObject k = kits.get(id);
         JsonArray out = new JsonArray();
         rows.forEach(r -> out.add(r.deepCopy()));
@@ -247,6 +326,9 @@ final class DemoKits {
         }
         JsonObject k = kits.get(id);
         JsonElement i = act.get("icon");
+        if (i != null && i.isJsonObject() && REFUSED.containsKey(str(i.getAsJsonObject(), "item"))) {
+            return badRow(k, -1, "");
+        }
         k.add("icon", row(i != null && i.isJsonObject() ? str(i.getAsJsonObject(), "item") : "", i != null && i.isJsonObject() ? 1 : 0));
         return saved(k, "Saved.", 0);
     }
@@ -310,6 +392,7 @@ final class DemoKits {
                 int count = r.get("count").getAsInt();
                 long again = once && count > 0 ? -1 : cd <= 0 || count <= 0 || last <= 0 ? 0 : Math.max(0, last + cd * 1000 > now ? last + cd * 1000 : 0);
                 o.addProperty("again", again);
+                o.addProperty("nextMs", again); // BSP-Core 1.29.1's own (D873)
             }
             rows.add(o);
         }

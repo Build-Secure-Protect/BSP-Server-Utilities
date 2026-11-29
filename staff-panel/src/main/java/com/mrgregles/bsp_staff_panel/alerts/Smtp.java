@@ -57,7 +57,7 @@ public final class Smtp {
     }
 
     /** Sends one message to every recipient in the settings. */
-    public void send(String subject, String body, ZonedDateTime date) throws Failed {
+    public synchronized void send(String subject, String body, ZonedDateTime date) throws Failed { // one at a time: the test email and the queue share the connection fields (audit)
         if (!settings.ready()) {
             throw new Failed("email is not set up: " + settings.whyNot());
         }

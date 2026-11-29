@@ -312,6 +312,39 @@ public final class Feed {
         return stamp(server, "kitsAt");
     }
 
+    /**
+     * The panel's kit changes another server's change replaced at the same moment, as a live server lists them (its
+     * snapshot's {@code kitClash}, BSP-Core 1.29.1, D874): each {@code kit}, {@code name}, {@code at}, {@code mine}
+     * ({@code change} or {@code delete}) and {@code gone}; an entry that is not one is left out. Empty for a server not live.
+     */
+    public List<JsonObject> kitClash(String server) {
+        Entry e = servers.get(server);
+        List<JsonObject> out = new ArrayList<>();
+        if (e == null || !live().contains(server) || !e.snapshot.has("kitClash") || !e.snapshot.get("kitClash").isJsonArray()) {
+            return out;
+        }
+        for (JsonElement x : e.snapshot.getAsJsonArray("kitClash")) {
+            if (out.size() >= 50 || !x.isJsonObject()) {
+                continue;
+            }
+            JsonObject o = x.getAsJsonObject();
+            JsonElement kit = o.get("kit"), at = o.get("at"), mine = o.get("mine"), gone = o.get("gone"), name = o.get("name");
+            if (kit == null || !kit.isJsonPrimitive() || !kit.getAsString().matches("[a-z0-9_]{2,24}") || at == null || !at.isJsonPrimitive()
+                    || !at.getAsJsonPrimitive().isNumber() || mine == null || !mine.isJsonPrimitive() || !java.util.Set.of("change", "delete").contains(mine.getAsString())) {
+                continue;
+            }
+            JsonObject c = new JsonObject();
+            c.addProperty("kit", kit.getAsString());
+            String n = name != null && name.isJsonPrimitive() ? name.getAsString().replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}§]", " ").strip() : "";
+            c.addProperty("name", n.length() > 24 ? n.substring(0, 24) : n);
+            c.addProperty("at", at.getAsLong());
+            c.addProperty("mine", mine.getAsString());
+            c.addProperty("gone", gone != null && gone.isJsonPrimitive() && gone.getAsJsonPrimitive().isBoolean() && gone.getAsBoolean());
+            out.add(c);
+        }
+        return out;
+    }
+
     /** When a live server last heard that a shop changed, anywhere on the network (its snapshot's {@code shopsAt}, D811), or -1. */
     public long shopsAt(String server) {
         return stamp(server, "shopsAt");
@@ -464,6 +497,10 @@ public final class Feed {
                 long kat = kitsAt(name);
                 if (kat >= 0) {
                     s.addProperty("kitsAt", kat); // a kit changed: the KITS tab reads again (D845)
+                }
+                long clash = kitClash(name).stream().mapToLong(c -> c.get("at").getAsLong()).max().orElse(-1);
+                if (clash >= 0) {
+                    s.addProperty("kitClashAt", clash); // D874: read again even just after the page's own change
                 }
             }
             JsonArray ps = e.snapshot.getAsJsonArray("players");

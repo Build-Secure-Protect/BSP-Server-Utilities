@@ -27,7 +27,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The KITS tab's desk (SU-172 to SU-174; D838 to D867): every rank reads; the kits are asked of one server with kits on and
  * kept a minute for everyone; a change heard ({@code kitsAt}) drops them; every change is checked before it is signed; a gift
  * goes through the player's own server when kits are on there; a kit with items the server lacks is only deleted; the
- * waiting wording when servers are still reading. The made-up game server is {@link DemoKits}, as {@code --demo} answers.
+ * waiting wording when servers are still reading (D878). From BSP-Core 1.29.1 (SU-177): a refused stack comes back with its
+ * row (D872), and a change another server's change replaced is logged once and shown to whoever made it (D874). The made-up
+ * game server is {@link DemoKits}, as {@code --demo} answers.
  */
 class KitsTest {
     static final byte[] KEY = new byte[32];
@@ -263,5 +265,81 @@ class KitsTest {
         feed.accept("BSP-Spawn", clock.get(), "{\"v\":1,\"server\":\"BSP-Spawn\",\"at\":" + clock.get() + ",\"answers\":true,\"kits\":false,\"kitsWait\":true,\"shops\":false,\"shopsWait\":true,\"players\":[]}");
         assertEquals(KitDesk.WAITING, kits.grid(mod, true).get("message").getAsString(), "D862");
         assertEquals(ShopDesk.WAITING, shops.grid(mod, true).get("message").getAsString(), "D862");
+        assertTrue(KitDesk.WAITING.endsWith("the tab tries again every minute, and a failed first read can take up to five minutes to catch up."), "D878");
+        assertTrue(ShopDesk.WAITING.endsWith("the tab tries again every minute, and a failed first read can take up to five minutes to catch up."), "D878");
+    }
+
+    @Test
+    void a_refused_stack_or_icon_comes_back_with_its_row() {
+        Rig r = new Rig();
+        Account admin = account(Rank.ADMIN);
+        JsonObject bad = r.desk.items(admin, obj("{\"id\":\"daily\",\"edited\":" + edited(r, "daily") + ",\"items\":[{\"item\":\"minecraft:bread\",\"count\":4,\"nbt\":\"\"},"
+                + "{\"item\":\"minecraft:barrier\",\"count\":1,\"nbt\":\"\"}]}"));
+        assertFalse(ok(bad), bad.toString());
+        assertEquals(1, bad.get("row").getAsInt(), "the row, from 0 (D872)");
+        assertTrue(bad.get("message").getAsString().startsWith("Slot 2 (Barrier) was refused: an item this server does not know"), bad.toString());
+        assertEquals("set the items of kit daily (2 stacks)", bad.get("panelLog").getAsString(), "one line in the panel's log; the server adds the refusal");
+        JsonObject icon = r.desk.icon(admin, obj("{\"id\":\"daily\",\"edited\":" + edited(r, "daily") + ",\"icon\":{\"item\":\"minecraft:barrier\",\"nbt\":\"\"}}"));
+        assertFalse(ok(icon));
+        assertEquals(-1, icon.get("row").getAsInt(), "the icon (D871)");
+        assertTrue(icon.get("message").getAsString().startsWith("The icon was refused: "), icon.toString());
+        JsonObject fine = r.desk.items(admin, obj("{\"id\":\"daily\",\"edited\":" + edited(r, "daily") + ",\"items\":[{\"item\":\"minecraft:bread\",\"count\":4,\"nbt\":\"\"}]}"));
+        assertTrue(ok(fine) && !fine.has("row"), fine.toString());
+    }
+
+    private static void clashFrom(Rig r, String server, String clash) {
+        r.kitsAt++;
+        r.clock.addAndGet(1_000);
+        r.snapshots();
+        r.clock.addAndGet(1); // a snapshot of its own: one with the same time is ignored
+        r.feed.accept(server, r.clock.get(), "{\"v\":1,\"server\":\"" + server + "\",\"at\":" + r.clock.get() + ",\"answers\":true,\"kits\":true,\"kitsOn\":true,\"kitsAt\":" + r.kitsAt
+                + ",\"lotteryUp\":true,\"kitClash\":" + clash + ",\"players\":[{\"id\":\"00000000-0000-0000-0000-000000000001\",\"name\":\"Glimmer\"}]}");
+    }
+
+    @Test
+    void a_change_another_server_replaced_is_logged_once_and_shown_to_whoever_made_it() {
+        Rig r = new Rig();
+        List<com.mrgregles.bsp_staff_panel.store.PanelStore.LogLine> log = new CopyOnWriteArrayList<>();
+        r.desk.withLog(log::add);
+        Account admin = account(Rank.ADMIN), owner = account(Rank.OWNER);
+        JsonObject set = r.desk.set(admin, obj("{\"id\":\"daily\",\"field\":\"name\",\"value\":\"Daily Two\",\"edited\":" + edited(r, "daily") + "}"));
+        assertTrue(ok(set) && set.get("server").getAsString().equals("BSP-Spawn"), set.toString());
+        r.desk.grid(admin, false); // kept again after the change (audit: otherwise the change's own drop would pass the check below)
+        long lists = r.count("kit_list");
+        String one = "[{\"kit\":\"daily\",\"name\":\"Daily\",\"at\":" + r.clock.get() + ",\"mine\":\"change\",\"gone\":false},"
+                + "{\"kit\":\"Bad Id\",\"at\":1,\"mine\":\"change\"},{\"kit\":\"starter\",\"at\":1,\"mine\":\"sparkle\"}]";
+        clashFrom(r, "BSP-Spawn", one);
+        assertEquals(1, log.size(), "one line in the panel's log (D874): " + log);
+        assertEquals(admin.email, log.get(0).who(), "by whoever made the change");
+        assertEquals("changed kit daily through BSP-Spawn, but it did not land: another server changed it at the same moment", log.get(0).what());
+        JsonObject g = r.desk.grid(admin, false);
+        assertEquals(lists + 1, r.count("kit_list"), "the kit read again, even right after the panel's own change");
+        assertEquals(1, g.getAsJsonArray("clashes").size(), g.get("clashes").toString());
+        JsonObject c = g.getAsJsonArray("clashes").get(0).getAsJsonObject();
+        assertTrue(c.get("kit").getAsString().equals("daily") && c.get("mine").getAsString().equals("change") && !c.get("gone").getAsBoolean() && c.get("server").getAsString().equals("BSP-Spawn"), c.toString());
+        assertEquals(1, r.desk.kit(admin, "daily", false).getAsJsonArray("clashes").size(), "on the kit's page too");
+        assertEquals(0, r.desk.grid(owner, false).getAsJsonArray("clashes").size(), "only for whoever made it: \"your change\"");
+        JsonObject live = r.feed.json().getAsJsonArray("servers").asList().stream().map(JsonElement::getAsJsonObject).filter(x -> x.get("server").getAsString().equals("BSP-Spawn")).findFirst().orElseThrow();
+        assertTrue(live.has("kitClashAt"), "the page reads again on it: " + live);
+        clashFrom(r, "BSP-Spawn", one);
+        assertEquals(1, log.size(), "heard again in the next snapshot: still one line");
+        JsonObject del = r.desk.delete(owner, obj("{\"id\":\"starter\",\"edited\":" + edited(r, "starter") + "}"));
+        assertTrue(ok(del), del.toString());
+        clashFrom(r, "BSP-Spawn", "[{\"kit\":\"starter\",\"name\":\"Starter\",\"at\":" + r.clock.get() + ",\"mine\":\"delete\",\"gone\":false}]");
+        assertEquals("deleted kit starter through BSP-Spawn, but it did not land: another server changed it at the same moment, so it was not deleted", log.get(1).what());
+        assertEquals(owner.email, log.get(1).who());
+        clashFrom(r, "Frostwarf", "[{\"kit\":\"miner\",\"name\":\"Miner\",\"at\":" + r.clock.get() + ",\"mine\":\"change\",\"gone\":true}]");
+        assertEquals("panel", log.get(2).who(), "a change the panel has no record of (made before it started, say)");
+        assertTrue(log.get(2).what().startsWith("heard that a panel change of kit miner through Frostwarf did not land") && log.get(2).what().endsWith(", and it is deleted now"), log.get(2).what());
+        JsonObject again = r.desk.set(admin, obj("{\"id\":\"daily\",\"field\":\"price\",\"value\":5,\"edited\":" + edited(r, "daily") + "}"));
+        assertTrue(ok(again), again.toString());
+        assertEquals(0, r.desk.grid(admin, false).getAsJsonArray("clashes").size(), "a newer change of theirs: the note no longer holds");
+        int lines = log.size();
+        assertTrue(ok(r.desk.set(admin, obj("{\"id\":\"builder\",\"field\":\"price\",\"value\":7,\"edited\":" + edited(r, "builder") + "}"))));
+        clashFrom(r, "Frostwarf", "[{\"kit\":\"builder\",\"name\":\"Builder\",\"at\":" + r.clock.get() + ",\"mine\":\"change\",\"gone\":false}]");
+        assertEquals(lines, log.size(), "Frostwarf heard the panel's own later change made through BSP-Spawn: no clash (audit)");
+        r.clock.addAndGet(KitDesk.CLASH_SHOW_MS + 1);
+        r.snapshots();
+        assertEquals(0, r.desk.grid(owner, true).getAsJsonArray("clashes").size(), "ten minutes on, no longer shown");
     }
 }

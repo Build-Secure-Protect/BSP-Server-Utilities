@@ -125,6 +125,22 @@ class QuietTimesTest {
     }
 
     @Test
+    void a_one_date_window_is_removed_once_its_date_has_passed() throws Exception {
+        AlertsTest.Rig r = rig(uk(2026, 11, 26, 12, 0, 0));
+        QuietTimes q = quiet(r);
+        JsonObject once = window("23:30", "00:30");
+        once.addProperty("date", "2026-11-26");
+        q.saveWindow("A", "a@bsp.test", once);
+        r.clock.set(uk(2026, 11, 27, 9, 0, 0));
+        q.saveWindow("A", "a@bsp.test", window("06:00", "06:10"));
+        assertEquals(2, r.store.alertWindows().size(), "the night after its date still counts (past midnight)");
+        r.clock.set(uk(2026, 11, 28, 9, 0, 0));
+        q.saveWindow("A", "a@bsp.test", window("12:00", "12:10"));
+        assertEquals(2, r.store.alertWindows().size(), "gone once its date has passed, so it never fills the 50 (audit)");
+        assertTrue(r.store.log(0, 50).stream().anyMatch(l -> l.what().endsWith("its date has passed")));
+    }
+
+    @Test
     void the_form_s_refusals() throws Exception {
         AlertsTest.Rig r = rig(uk(2026, 11, 26, 12, 0, 0));
         QuietTimes q = quiet(r);
@@ -172,6 +188,38 @@ class QuietTimesTest {
         r.run(62_000, "BSP-Boulderbrook");
         assertEquals("BSP-Frostwarf has crashed", r.letters.get(1).subject(), "a server still down is checked at once");
         assertTrue(r.store.log(0, 50).stream().anyMatch(l -> l.what().startsWith("maintenance mode ended by itself")));
+    }
+
+    @Test
+    void maintenance_running_out_is_emailed_even_when_a_page_noticed_it_first() throws Exception {
+        AlertsTest.Rig r = rig(uk(2026, 11, 26, 14, 0, 0));
+        QuietTimes q = quiet(r);
+        r.heard("BSP-A");
+        r.heard("BSP-B");
+        q.setMode("Rook", "rook@bsp.test", "MAINTENANCE", false);
+        r.clock.addAndGet(6 * 3_600_000L + 1_000);
+        q.json(r.clock.get()); // a page's read of /api/alerts, before the watch's next tick (audit)
+        r.run(2_000, "BSP-A", "BSP-B");
+        assertEquals("Server alerts are back on after 6 hours of maintenance", r.subjects());
+    }
+
+    @Test
+    void an_alert_waiting_for_its_email_when_alerts_go_off_is_checked_again_once_they_are_on() throws Exception {
+        AlertsTest.Rig r = rig(uk(2026, 11, 26, 14, 0, 0));
+        QuietTimes q = quiet(r);
+        for (String n : List.of("BSP-A", "BSP-B", "BSP-C")) {
+            r.heard(n);
+        }
+        r.run(30_000, "BSP-B", "BSP-C"); // BSP-A quiet first
+        r.run(56_000, "BSP-C"); // BSP-B quiet 30 s later: BSP-A decided, waiting to be grouped with it
+        ServerWatch.Alert a = r.alerts().stream().filter(x -> x.server.equals("BSP-A")).findFirst().orElse(null);
+        assertTrue(a != null && a.open() && r.letters.isEmpty(), "BSP-A decided, its email waiting: " + r.alerts().size() + " " + r.subjects());
+        q.setMode("Rook", "rook@bsp.test", "MAINTENANCE", false);
+        r.run(4_000, "BSP-C");
+        assertFalse(a.open(), "ended, not left open without an email (audit)");
+        q.setMode("Rook", "rook@bsp.test", "ON", false);
+        r.run(90_000, "BSP-C");
+        assertTrue(r.subjects().contains("BSP-A"), "checked again and emailed once alerts are on: " + r.subjects());
     }
 
     @Test

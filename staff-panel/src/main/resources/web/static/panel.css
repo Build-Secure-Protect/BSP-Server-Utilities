@@ -1377,6 +1377,13 @@ button.ktslot { cursor: grab; } button.ktslot.e { cursor: default; }
 .ktslot.e { background: #161920; border-style: dashed; }
 .ktslot.sel { border-color: var(--gold); box-shadow: 0 0 0 2px #ffd23a55; }
 .ktslot.drop { border: 2px dashed var(--teal); background: #19d3b012; }
+.ktslot.bad { border: 2px solid var(--coral); box-shadow: 0 0 0 2px #ff6b5c44; } /* D871: the stack the game refused */
+.ktbad { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #ff8f86; background: #3a1d1d; border: 1px solid #5a2a2a; border-radius: 8px; padding: 7px 8px 7px 11px; }
+.ktbad .grow { min-width: 0; overflow-wrap: anywhere; }
+.ktdrop.bad, .ktmc .ic.bad { outline: 2px solid var(--coral); outline-offset: 2px; border-radius: 5px; }
+.ktnotsaved { color: #ff8f86; }
+.gold.ktclash { display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 12px; } /* D874 */
+.gold.ktclash .grow { min-width: 0; overflow-wrap: anywhere; }
 .ktslots.sm .ktn { font-size: 8.5px; }
 .ktspan { grid-column: 1 / -1; padding: 4px 2px 0; }
 .ktmc { background: #c6c6c6; border: 3px solid; border-color: #fff #555 #555 #fff; border-radius: 2px; padding: 8px 10px; color: #3f3f3f; display: flex; gap: 10px; align-items: center; }

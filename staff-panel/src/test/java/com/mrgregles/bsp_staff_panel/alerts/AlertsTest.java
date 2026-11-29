@@ -447,6 +447,44 @@ class AlertsTest {
     }
 
     @Test
+    void a_server_that_never_came_back_is_followed_again_after_a_restart() {
+        Rig r = new Rig();
+        r.watch.seed("BSP-A", T0 - 900_000L, snap("BSP-A", 0, 20, ADDR, true, T0 - 900_000L)); // its last row a planned stop: seed leaves it out (D891)
+        r.watch.restore(List.of(new AlertRow(3, "BSP-A", "NOT_BACK", T0 - 900_000, T0 - 600_000, T0 - 900_000, "CLOSED", ADDR, 0, 20, "", T0 - 599_000, "", 0, 0, 0, "")));
+        r.run(120_000);
+        ServerWatch.Alert a = r.alerts().stream().filter(x -> x.server.equals("BSP-A")).findFirst().orElseThrow();
+        assertTrue(a.open(), "still open across the restart (audit)");
+        assertTrue(r.knocked.isEmpty(), "and not raised a second time");
+        r.heard("BSP-A");
+        assertTrue(r.subjects().startsWith("BSP-A is back"), "its back email goes: " + r.subjects());
+    }
+
+    @Test
+    void an_alert_whose_email_had_not_gone_when_the_panel_stopped_goes_after_the_restart() {
+        Rig r = new Rig();
+        r.watch.seed("BSP-A", T0 - 600_000L, snap("BSP-A", 3, 20, ADDR, false, T0 - 600_000L));
+        r.watch.restore(List.of(new AlertRow(4, "BSP-A", "CRASHED", T0 - 600_000, T0 - 500_000, T0 - 600_000, "CLOSED", ADDR, 3, 20, "", 0, "", 0, 0, 0, "")));
+        r.run(4_000);
+        assertEquals("BSP-A has crashed", r.subjects(), "sent now, not lost with the queue (audit)");
+        assertTrue(r.knocked.isEmpty(), "and not raised again");
+    }
+
+    @Test
+    void a_slow_server_that_stops_and_never_comes_back_is_not_back() {
+        Rig r = new Rig(Map.of("ALERT_SLOW_MSPT", "100"));
+        for (int i = 0; i < 151; i++) {
+            r.heard("BSP-A", 5, 150, ADDR, false);
+            r.clock.addAndGet(2_000);
+            r.watch.tick();
+        }
+        assertEquals("BSP-A is very slow", r.subjects());
+        r.heard("BSP-A", 0, 150, ADDR, true); // staff restart it
+        r.run(ServerWatch.GRACE_MS + 10_000);
+        assertTrue(r.subjects().contains("BSP-A is not back after its restart"), "the open SLOW alert no longer hides it (audit): " + r.subjects());
+        assertTrue(r.alerts().stream().anyMatch(a -> a.kind == ServerWatch.Kind.SLOW && !a.open()), "the SLOW one ends there");
+    }
+
+    @Test
     void a_server_not_heard_for_a_day_is_no_longer_watched() {
         Rig r = new Rig();
         r.heard("BSP-A");

@@ -609,6 +609,10 @@ final class Demo {
                 o.addProperty("kits", true); // SU-172: and BSP-Core answering for its kits (requests SU-BC11 to SU-BC13)
                 o.addProperty("kitsOn", !DemoKits.OFF_SERVER.equals(server[0])); // D863: kits switched off on one demo server
                 o.addProperty("kitsAt", DemoKits.changedAt()); // D845
+                JsonArray clash = DemoKits.clashes(server[0], now);
+                if (!clash.isEmpty()) {
+                    o.add("kitClash", clash); // D874: a change another server replaced (SU-177)
+                }
                 o.addProperty("stallsAt", 0L); // and this server's stalls (nothing moves them in the demo)
                 o.addProperty("lotteryUp", true);
                 boolean counting = now - drawAt < 7_000L;

@@ -31,14 +31,19 @@ import java.util.regex.Pattern;
  * stamp the kit was read at, and is a line in the panel's log (D844).</li>
  * <li>A gift goes through the server the player is on when kits are on there, else the answering server (D864). A
  * player's records ({@code kit_records}) are asked fresh each time.</li>
+ * <li>From BSP-Core 1.29.1 (SU-177, D874) a change that another server's change at the same moment replaced comes back in
+ * that server's snapshot ({@code kitClash}): the kits kept are dropped, the panel's log has a line by whoever made the
+ * change, and for {@link #CLASH_SHOW_MS} the grid and the kit's page carry it ({@code clashes}) for them.</li>
  * </ul>
  */
 public final class KitDesk {
     public static final long FRESH_MS = 60_000L;
     static final long RETRY_MS = 20_000L, OWN_MS = 15_000L;
+    /** How long a clash is shown to whoever made the change (D874), and how long a change is remembered to match one. */
+    public static final long CLASH_SHOW_MS = 10 * 60_000L, SENT_MS = 2 * 60_000L;
     public static final String NO_SERVER = "No game server with BSP-Core's kits is sending to the panel right now.";
     /** Servers sending, but none has finished reading the network's kits (D862). */
-    public static final String WAITING = "The game servers are still reading the network's kits after a restart, or cannot reach the database: the tab tries again within a minute.";
+    public static final String WAITING = "The game servers are still reading the network's kits after a restart, or cannot reach the database: the tab tries again every minute, and a failed first read can take up to five minutes to catch up.";
     public static final String ADMINS = "Changing kits is for Admins and Owners.";
     static final Pattern ID = Pattern.compile("[a-z0-9_]{2,24}");
     static final Pattern ITEM = Pattern.compile("[a-z0-9_.-]{1,64}:[a-z0-9_./-]{1,128}");
@@ -56,19 +61,42 @@ public final class KitDesk {
     private record Read(long at, String server, JsonObject data) {
     }
 
+    /** A change that went through: who made it and through which server (to name them when it is replaced, D874). */
+    private record Sent(String email, String server, long at) {
+    }
+
+    /** A change another server's change replaced at the same moment (D874); {@code who} "" when the panel does not know. */
+    private record Clash(String kit, String name, long at, String mine, boolean gone, String server, String who) {
+    }
+
     private final Feed feed;
     private final Supplier<Actions> actions;
     private final LongSupplier clock;
     private volatile Read list, listFailed, choices;
     private volatile long gen;
     private final Map<String, Long> kitsSeen = new ConcurrentHashMap<>(), ownUntil = new ConcurrentHashMap<>();
+    private final Map<String, Long> clashSeen = new ConcurrentHashMap<>();
+    private final Map<String, Sent> sent = new ConcurrentHashMap<>();
+    private final Map<String, Clash> clashes = new ConcurrentHashMap<>();
+    private volatile java.util.function.Consumer<com.mrgregles.bsp_staff_panel.store.PanelStore.LogLine> log = x -> {
+    };
     private final Object lock = new Object();
+    /** For {@link #OWN_MS} after a change, reads go through the server that took it, which holds it already (audit). */
+    private volatile String tookLast = "";
+    private volatile long tookUntil;
 
     public KitDesk(Feed feed, Supplier<Actions> actions, LongSupplier clock) {
         this.feed = feed;
         this.actions = actions;
         this.clock = clock;
         feed.onChange(this::heard);
+    }
+
+    /** Where a clash's line in the panel's log goes (D874). */
+    public KitDesk withLog(java.util.function.Consumer<com.mrgregles.bsp_staff_panel.store.PanelStore.LogLine> to) {
+        this.log = to == null ? x -> {
+        } : to;
+        return this;
     }
 
     private void heard() {
@@ -81,7 +109,58 @@ public final class KitDesk {
                     drop();
                 }
             }
+            for (JsonObject c : feed.kitClash(s)) {
+                clashHeard(s, c);
+            }
         }
+    }
+
+    /** A server's clash, once (D874): the kits read again, a line in the panel's log, and kept for whoever made the change. */
+    private void clashHeard(String server, JsonObject c) {
+        long now = clock.getAsLong();
+        String kit = str(c, "kit");
+        long at = c.get("at").getAsLong();
+        String key = server + "|" + kit + "|" + at;
+        if (clashSeen.putIfAbsent(key, now) != null) {
+            return;
+        }
+        clashSeen.values().removeIf(t -> now - t > CLASH_SHOW_MS || t > now);
+        clashes.values().removeIf(x -> now - x.at() > CLASH_SHOW_MS || x.at() > now);
+        Sent m = sent.get(kit);
+        if (m != null && !m.server().equals(server) && now - m.at() <= SENT_MS) {
+            return; // the panel's own later change through another server, heard here: not a clash (audit)
+        }
+        String who = m != null && now - m.at() <= SENT_MS ? m.email() : "";
+        String mine = str(c, "mine");
+        boolean gone = c.get("gone").getAsBoolean();
+        clashes.put(kit, new Clash(kit, str(c, "name"), now, mine, gone, server, who));
+        drop(); // the kit as it is now
+        String what = (who.isEmpty() ? "heard that a panel " + (mine.equals("delete") ? "delete" : "change") + " of kit " + kit + " through " + server + " did not land"
+                : (mine.equals("delete") ? "deleted kit " : "changed kit ") + kit + " through " + server + ", but it did not land")
+                + ": another server changed it at the same moment" + (mine.equals("delete") ? ", so it was not deleted" : gone ? ", and it is deleted now" : "");
+        try {
+            log.accept(new com.mrgregles.bsp_staff_panel.store.PanelStore.LogLine(now, who.isEmpty() ? "panel" : who, what));
+        } catch (RuntimeException e) {
+            System.out.println("A kit clash could not be written to the panel's log: " + e);
+        }
+    }
+
+    /** The clashes for {@code me} of the last {@link #CLASH_SHOW_MS} (D874): {@code kit}, {@code at}, {@code mine}, {@code gone}, {@code server}. */
+    private JsonArray clashesFor(Account me) {
+        long now = clock.getAsLong();
+        JsonArray out = new JsonArray();
+        for (Clash x : clashes.values()) {
+            if (!x.who().isEmpty() && x.who().equalsIgnoreCase(me.email) && now - x.at() <= CLASH_SHOW_MS && x.at() <= now) {
+                JsonObject o = new JsonObject();
+                o.addProperty("kit", x.kit());
+                o.addProperty("at", x.at());
+                o.addProperty("mine", x.mine());
+                o.addProperty("gone", x.gone());
+                o.addProperty("server", x.server());
+                out.add(o);
+            }
+        }
+        return out;
     }
 
     /** The kits kept, and the failures kept, dropped; a read in flight that began before is not kept. The pickers stay (a kit change never moves them). */
@@ -117,6 +196,7 @@ public final class KitDesk {
             }
         }
         out.add("off", off);
+        out.add("clashes", clashesFor(me)); // D874
         return out;
     }
 
@@ -131,7 +211,9 @@ public final class KitDesk {
         }
         JsonObject k = find(g, id);
         if (k == null) {
-            return refused("There is no kit " + id + " now: it may have been deleted in game.");
+            JsonObject no = refused("There is no kit " + id + " now: it may have been deleted in game.");
+            no.add("clashes", g.get("clashes")); // D874: deleted on another server at the same moment as a change of theirs
+            return no;
         }
         g.add("kit", k);
         g.remove("kits");
@@ -572,7 +654,11 @@ public final class KitDesk {
                 out = refused("The game server's answer had no kits in it.");
             }
             if (!com.mrgregles.bsp_staff_panel.shops.ShopDesk.ownRefusal(str(out, "message"))) {
-                listFailed = new Read(now, "", out.deepCopy());
+                synchronized (lock) {
+                    if (began == gen) { // a failure that began before a drop is not kept (audit)
+                        listFailed = new Read(now, "", out.deepCopy());
+                    }
+                }
             }
         }
         return out;
@@ -602,7 +688,8 @@ public final class KitDesk {
         if (able.isEmpty() || act == null) {
             return refused(noServer());
         }
-        String server = able.get(0);
+        String took = tookLast;
+        String server = clock.getAsLong() < tookUntil && able.contains(took) ? took : able.get(0); // the server that took the last change (audit)
         Actions.Answer a = wait > 0 ? act.read(server, me.mcName, me.rank.name(), f, wait) : act.read(server, me.mcName, me.rank.name(), f);
         return shaped(a, server);
     }
@@ -615,11 +702,40 @@ public final class KitDesk {
             return refused(noServer());
         }
         String server = through != null && able.contains(through) ? through : able.get(0);
+        String action = str(f, "action"), kit = action.equals("kit_copy") ? str(f, "newId") : str(f, "kit");
+        Sent mine = null, prev = null;
+        boolean changesKit = java.util.Set.of("kit_create", "kit_set", "kit_items", "kit_icon", "kit_enable", "kit_copy", "kit_delete").contains(action);
+        if (changesKit && !kit.isEmpty()) {
+            long at = clock.getAsLong();
+            sent.values().removeIf(x -> at - x.at() > SENT_MS || x.at() > at);
+            mine = new Sent(me.email, server, at);
+            prev = sent.put(kit, mine); // before asking: the snapshot with a clash can arrive before the answer (audit); to name them (D874)
+        }
+        Map<String, Long> seenBefore = new java.util.HashMap<>();
+        feed.liveWithKits().forEach(x -> seenBefore.put(x, feed.kitsAt(x)));
         Actions.Answer ans = act.ask(server, me.mcName, me.rank.name(), f, Actions.LONG_WAIT_SECONDS);
         drop(); // whatever it answered, the next read is fresh
-        if (ans.ok()) { // only a change that went through moves each server's kitsAt once: not read twice (audit)
+        if (!ans.ok() && mine != null) { // nothing changed: nothing to be replaced, and whoever changed it before is still the one (audit)
+            if (prev != null) {
+                sent.replace(kit, mine, prev);
+            } else {
+                sent.remove(kit, mine);
+            }
+        }
+        if (ans.ok() && changesKit) { // only a change of a kit moves each server's kitsAt once: not read twice (audit; a gift or reset moves nothing)
             long until = clock.getAsLong() + OWN_MS;
-            feed.liveWithKits().forEach(x -> ownUntil.put(x, until));
+            tookLast = server;
+            tookUntil = until;
+            // a server whose kitsAt already moved while the answer came back has been heard: arming it would swallow the next real change (audit)
+            feed.liveWithKits().forEach(x -> {
+                if (java.util.Objects.equals(seenBefore.get(x), feed.kitsAt(x))) {
+                    ownUntil.put(x, until);
+                }
+            });
+            Clash old = mine == null ? null : clashes.get(kit);
+            if (old != null && old.who().equalsIgnoreCase(me.email) && old.at() < mine.at()) {
+                clashes.remove(kit); // a newer change of theirs: the old note no longer holds
+            }
         }
         return shaped(ans, server);
     }

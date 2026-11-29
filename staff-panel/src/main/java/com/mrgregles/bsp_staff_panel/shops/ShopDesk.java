@@ -61,7 +61,7 @@ public final class ShopDesk {
     static final long RETRY_MS = 20_000L;
     public static final String NO_SERVER = "No game server with BSP-Core's shops is sending to the panel right now.";
     /** Servers sending, but none has finished reading the network's shops (D862). */
-    public static final String WAITING = "The game servers are still reading the network's shops after a restart, or cannot reach the database: the tab tries again within a minute.";
+    public static final String WAITING = "The game servers are still reading the network's shops after a restart, or cannot reach the database: the tab tries again every minute, and a failed first read can take up to five minutes to catch up.";
     static final Pattern ID = Pattern.compile("[a-z0-9_]{1,32}");
     /** BSP-Core's deepest shop tree ({@code Shops.MAX_DEPTH}): a walk up or down never goes further, whatever a server sends. */
     public static final int MAX_DEPTH = 16;
