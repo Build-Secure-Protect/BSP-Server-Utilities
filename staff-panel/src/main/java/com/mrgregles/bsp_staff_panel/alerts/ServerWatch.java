@@ -52,7 +52,8 @@ public final class ServerWatch {
 
     public enum Port { OPEN, CLOSED, NO_ANSWER, UNKNOWN }
 
-    public enum Kind { FROZEN, CRASHED, NO_ANSWER, SILENT, NOT_BACK, SLOW, PANEL }
+    /** WINDOW: a server down inside its restart window, kept for RECENT ALERTS and never emailed (SU-179, D881). */
+    public enum Kind { FROZEN, CRASHED, NO_ANSWER, SILENT, NOT_BACK, SLOW, PANEL, WINDOW }
 
     /** Knocks on a game port; a test gives its own. */
     public interface Knocker {
@@ -164,6 +165,8 @@ public final class ServerWatch {
         Port lastPort = Port.UNKNOWN;
         Alert alert;
         long slowSince, calmSince;
+        long windowEnd;
+        Alert windowAlert;
 
         Watched(String server) {
             this.server = server;
@@ -187,6 +190,12 @@ public final class ServerWatch {
     private long lastAnyHeard;
     private Alert deaf;
     private long seq;
+    private QuietTimes quiet;
+
+    /** Restart windows, maintenance and pause (SU-179); none in tests that do not give them. */
+    public synchronized void quiet(QuietTimes q) {
+        this.quiet = q;
+    }
 
     public ServerWatch(LongSupplier clock, AlertSettings settings, Knocker knocker, Outbox outbox, Saver saver, Letters letters) {
         this.clock = clock;
@@ -232,6 +241,13 @@ public final class ServerWatch {
         w.stoppingAt = 0;
         w.players = snapshot.has("players") && snapshot.get("players").isJsonArray() ? snapshot.getAsJsonArray("players").size() : 0;
         w.mspt = number(snapshot, "mspt");
+        if (w.windowAlert != null) { // back inside its restart window: the grey row ends, no email (D881)
+            Alert a = w.windowAlert;
+            w.windowAlert = null;
+            a.backPlayers = w.players;
+            a.backMspt = w.mspt;
+            end(a, heardAt, true);
+        }
         if (w.alert != null && w.alert.kind != Kind.SLOW) {
             Alert a = w.alert;
             w.alert = null;
@@ -248,6 +264,9 @@ public final class ServerWatch {
         long now = clock.getAsLong();
         if (now - atMs > WATCH_FOR_MS || servers.containsKey(key(server))) {
             return;
+        }
+        if (bool(snapshot, "stopping") && now - atMs > GRACE_MS) {
+            return; // stopped on purpose before the panel started: watched again once heard (D891)
         }
         Watched w = new Watched(server);
         w.heardAt = atMs;
@@ -274,6 +293,12 @@ public final class ServerWatch {
             Alert a = Alert.of(r);
             history.add(a);
             if (!a.open()) {
+                continue;
+            }
+            if (a.kind == Kind.WINDOW) { // a grey row left open: its window cannot be followed across a restart
+                a.endedMs = now;
+                a.note = "the panel restarted";
+                saver.save(a.row());
                 continue;
             }
             Watched w = a.kind == Kind.PANEL ? null : servers.get(key(a.server));
@@ -316,8 +341,40 @@ public final class ServerWatch {
             }
             return true;
         });
-        // the servers that should be sending now: not in a planned stop, not already in an alert of their own
-        List<Watched> counted = servers.values().stream().filter(w -> w.stoppingAt == 0 && (w.alert == null || w.alert.kind == Kind.SLOW)).toList();
+        if (quiet != null) {
+            QuietTimes.State ended = quiet.expire(now);
+            if (ended != null && outbox.ready()) { // maintenance ran out (D885)
+                outbox.send(letters.maintenanceEnded(ended, now), err -> {
+                    if (err != null) {
+                        System.err.println("[panel] the email saying maintenance ended did not go: " + err);
+                    }
+                });
+            }
+            for (Watched w : servers.values()) {
+                long e = quiet.windowEnd(w.server, now);
+                if (e == 0 && w.windowEnd > 0 && w.windowAlert != null) { // its window ended with it still down: checks start now (D881)
+                    w.windowAlert.note = "still down when its window ended";
+                    end(w.windowAlert, now, false);
+                    w.windowAlert = null;
+                }
+                w.windowEnd = e;
+            }
+            if (quiet.off(now)) { // maintenance or paused: nothing checked, nothing new raised (D883: open alerts keep their back email)
+                servers.values().forEach(w -> {
+                    w.checking = false;
+                    w.checkTimes.clear();
+                });
+                pending.forEach(p -> {
+                    p.emailNote = "not emailed: alerts were turned off";
+                    saver.save(p.row());
+                });
+                pending.clear();
+                flush(now);
+                return due;
+            }
+        }
+        // the servers that should be sending now: not in a planned stop or a restart window, not already in an alert of their own
+        List<Watched> counted = servers.values().stream().filter(w -> w.stoppingAt == 0 && w.windowEnd == 0 && (w.alert == null || w.alert.kind == Kind.SLOW)).toList();
         if (deaf == null && counted.size() >= 2 && now - lastAnyHeard >= SUSPECT_MS && now - startedAt >= SUSPECT_MS) {
             Alert d = newAlert("(panel)", Kind.PANEL, lastAnyHeard, now);
             d.lastHeard = lastAnyHeard;
@@ -340,6 +397,20 @@ public final class ServerWatch {
             return due;
         }
         for (Watched w : servers.values()) {
+            if (w.windowEnd > 0) { // inside its restart window: not checked; quiet long enough, a grey row (D881)
+                w.checking = false;
+                w.checkTimes.clear();
+                if (w.alert == null && w.windowAlert == null && now - w.heardAt >= SUSPECT_MS) {
+                    Alert a = newAlert(w.server, Kind.WINDOW, w.stoppingAt > 0 ? w.stoppingAt : w.heardAt, now);
+                    a.lastHeard = w.heardAt;
+                    a.players = w.players;
+                    a.mspt = w.mspt;
+                    a.emailNote = "no email: inside its restart window";
+                    w.windowAlert = a;
+                    saver.save(a.row());
+                }
+                continue;
+            }
             if (w.stoppingAt > 0) {
                 if (w.alert == null && now - w.stoppingAt >= GRACE_MS) {
                     due.add(new Knock(w.server, w.heardAt, true, address(w)));
@@ -369,8 +440,8 @@ public final class ServerWatch {
         for (Map.Entry<Knock, Port> e : got.entrySet()) {
             Knock k = e.getKey();
             Watched w = servers.get(key(k.server));
-            if (w == null || w.heardAt != k.heardAt || deaf != null) {
-                continue; // it spoke meanwhile, or the panel went deaf: the knock says nothing now
+            if (w == null || w.heardAt != k.heardAt || deaf != null || w.windowEnd > 0 || quiet != null && quiet.off(now)) {
+                continue; // it spoke meanwhile, the panel went deaf, or alerts went off: the knock says nothing now
             }
             if (k.notBack) {
                 if (w.stoppingAt == 0 || w.alert != null) {
@@ -584,6 +655,11 @@ public final class ServerWatch {
                 s.addProperty("state", w.alert.kind.name());
                 s.addProperty("since", w.alert.since);
                 s.addProperty("port", w.alert.port.name());
+            } else if (w.windowEnd > 0) {
+                s.addProperty("state", "WINDOW");
+                s.addProperty("since", w.windowAlert != null ? w.windowAlert.since : w.heardAt);
+                s.addProperty("until", w.windowEnd);
+                s.addProperty("down", w.windowAlert != null);
             } else if (w.stoppingAt > 0) {
                 s.addProperty("state", "RESTARTING");
                 s.addProperty("since", w.stoppingAt);
@@ -605,7 +681,7 @@ public final class ServerWatch {
         JsonArray open = new JsonArray(), recent = new JsonArray();
         history.removeIf(a -> !a.open() && a.since < now - KEEP_MS);
         history.stream().sorted(Comparator.comparingLong((Alert a) -> a.since).reversed()).forEach(a -> {
-            if (a.open()) {
+            if (a.open() && a.kind != Kind.WINDOW) {
                 open.add(row(a, owner));
             }
             if (a.since >= now - SHOWN_MS && recent.size() < 50) {
@@ -683,10 +759,13 @@ public final class ServerWatch {
         StringBuilder b = new StringBuilder();
         for (Watched w : servers.values()) {
             b.append(w.server).append(':').append(w.alert == null ? "" : w.alert.id).append(':').append(w.stoppingAt > 0).append(':')
-                    .append(w.checking ? w.checkTimes.size() : -1).append(';');
+                    .append(w.checking ? w.checkTimes.size() : -1).append(':').append(w.windowEnd).append(';');
         }
         for (Alert a : history) {
             b.append(a.id).append('/').append(a.emailedMs).append('/').append(a.endedMs).append('/').append(a.mailing).append('/').append(a.emailNote.length()).append(',');
+        }
+        if (quiet != null) {
+            b.append(quiet.signature(clock.getAsLong()));
         }
         return b.append(deaf == null ? "" : "deaf").toString();
     }

@@ -218,7 +218,7 @@ public final class Main {
         }
         com.mrgregles.bsp_staff_panel.alerts.Alerts alerts = com.mrgregles.bsp_staff_panel.alerts.Alerts.start(store, feed, publicUrl, seenKey, demo); // SU-167
         if (demo) {
-            DemoAlerts.fill(alerts.watch(), port); // a server frozen soon after the start, one restarting, a few ended (SU-168)
+            DemoAlerts.fill(alerts, port); // a server frozen soon after the start, one restarting, a few ended (SU-168)
         }
         PanelServer server = new PanelServer(host, port, publicUrl, gate, auth, store, feed, System::currentTimeMillis).withActions(actions).withChat(chat).withTalk(talk)
                 .withNotes(notes).withPictures(pictures).withMap(mapRoot.isEmpty() ? null : Path.of(mapRoot))

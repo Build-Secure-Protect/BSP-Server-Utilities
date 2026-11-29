@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-11-29
+
+Times without alert emails: restart windows, maintenance mode and pausing alerts. Nothing new on the game servers and
+no new grant (the panel makes its two new tables in `bsp_panel`).
+
+### Added
+- Times without alerts, on WORLDS: a switch in the header (ON, MAINTENANCE with the time left, PAUSED after a confirm
+  window), a strip on every tab while alerts are off with ALERTS ON or RESUME ALERTS for Admins and Owners, RESTART
+  WINDOWS under the tiles with + ADD WINDOW and a form in place (servers, Every day or weekdays or One date, from and to
+  to the minute with the length shown, a note; SAVE greyed with the reason), CHANGE and REMOVE (SURE? for 3 seconds),
+  blue tiles and a strip for servers in their window, and WINDOW rows in RECENT ALERTS. Moderators see it all greyed
+  with "Admin". While alerts are off no line promises an alert. Restart windows: servers (or all), every day,
+  some weekdays or one date, from and to in UK time to the minute, past midnight allowed. Inside its window a server is
+  not checked and a grey WINDOW row (no email) records it being down; still down when the window ends, it is checked
+  then. Maintenance mode: no alerts for 6 hours (pressed again, 6 more), then on again by itself with an email saying
+  so. Pause: no alerts until resumed, only with a confirm, with an email when paused and when resumed. Alerts already
+  open stay open and still send their back email. Admins and Owners change them (`/api/alerts/mode`,
+  `/api/alerts/window/save`, `/api/alerts/window/remove`), every change in the panel's log; kept in `panel_alert_windows`
+  and `panel_alert_mode`, so a pause survives a restart.
+
+### Changed
+- A server whose last word was a planned stop more than 5 minutes before the panel started is not alerted for at the
+  start; it is watched again once heard.
+- A refused sign-in at the mail service says whether the service refused the panel's internet address (allow it in the
+  service's settings, Brevo's Authorised IPs) or the login and key; it no longer mentions Gmail.
+
 ## [0.11.0] - 2026-11-27
 
 The KITS tab. Works with BSP-Server Utilities 0.28.0 and BSP-Core 1.27.1 or newer (1.27.2 for the answering server's

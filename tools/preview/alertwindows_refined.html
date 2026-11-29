@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alert Windows Refined</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;600&display=swap">
+<style>
+/* Refined page for set BO (D890: BO A; D880 to D891), SU-179 (, brief 2026-11-29): restart windows, maintenance mode and pausing alerts, on the WORLDS tab of BL A (D835): the staff panel
+   warns when a game server freezes or crashes. Server names are the network's; times, players and numbers are made up. */
+:root{ --bg:#f3f1ea; --panel:#ffffff; --line:#d9d4c7; --fg:#1a1b20; --muted:#5f6472; --acc:#0c8f78; --board:#e7e3d8;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif; --mono:"IBM Plex Mono",ui-monospace,monospace; color-scheme:light; }
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --fg:#e8eaf0; --muted:#9aa3b5; --acc:#19d3b0; --board:#0b0d11; color-scheme:dark; } }
+:root[data-theme="dark"]{ --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --fg:#e8eaf0; --muted:#9aa3b5; --acc:#19d3b0; --board:#0b0d11; color-scheme:dark; }
+*{ box-sizing:border-box; }
+body{ background:var(--bg); color:var(--fg); font-family:var(--body); margin:0; font-size:14px; line-height:1.5; }
+.wrap{ max-width:1320px; margin:0 auto; padding:28px 16px 56px; display:flex; flex-direction:column; gap:30px; }
+h1{ font-size:clamp(22px,3.4vw,32px); margin:0; letter-spacing:-.01em; } h2{ font-size:20px; margin:0; color:var(--acc); } h3{ font-size:16px; margin:0; }
+.lede{ color:var(--muted); margin:0; max-width:84ch; }
+section{ display:flex; flex-direction:column; gap:14px; min-width:0; }
+.card{ background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:14px; display:flex; flex-direction:column; gap:10px; min-width:0; }
+.card p{ margin:0; font-size:13px; color:var(--muted); max-width:92ch; }
+.stage{ background:var(--board); border-radius:4px; padding:18px; display:flex; gap:18px; flex-wrap:wrap; align-items:flex-start; justify-content:center; overflow-x:auto; }
+.cap{ font-size:12px; color:var(--muted); margin:0; }
+.setnav{ display:flex; gap:12px; flex-wrap:wrap; font-size:13px; } .setnav a{ color:var(--acc); }
+.states{ display:flex; gap:8px; flex-wrap:wrap; }
+
+/* ---------- the BSP panel tokens (staff-panel/src/main/resources/web/static/panel.css) ---------- */
+.dk{ --bg:#0f1115; --bg2:#14171d; --pn:#1a1d24; --ln:#2a2f3a; --tx:#e8eaf0; --soft:#cfd4de; --mu:#9aa3b5; --dim:#6b7180;
+  --teal:#19d3b0; --gold:#ffd23a; --vio:#b58cff; --coral:#ff6b5c; --blue:#7fb2ff;
+  --pbody:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; --pmono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  background:var(--bg); color:var(--tx); font:14px/1.4 var(--pbody); color-scheme:dark; }
+.dk .mu{ color:var(--mu); } .dk .mono{ font-family:var(--pmono); }
+
+/* chips for the states, shared by every option */
+.chip{ font:600 10.5px var(--pbody); letter-spacing:.04em; padding:1px 8px; border-radius:999px; border:1px solid; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; }
+.chip.frozen{ color:#ff8f86; background:#ff6b5c1f; border-color:#ff6b5c66; }
+.chip.crashed{ color:#ffb3ad; background:#ff3b3b2a; border-color:#ff3b3b77; }
+.chip.check{ color:var(--gold); background:#ffd23a1a; border-color:#ffd23a55; }
+.chip.restart{ color:var(--blue); background:#7fb2ff1a; border-color:#7fb2ff55; }
+.chip.late{ color:#ffb36b; background:#ff9a3b1f; border-color:#ff9a3b66; }
+.chip.slow{ color:var(--gold); background:#ffd23a14; border-color:#ffd23a44; }
+.chip.back{ color:var(--teal); background:#19d3b01a; border-color:#19d3b055; }
+.dots{ display:inline-flex; gap:3px; } .dots i{ width:6px; height:6px; border-radius:50%; background:#3a3f4b; } .dots i.on{ background:var(--gold); }
+
+/* ---------- mail client frame ---------- */
+.mail{ width:min(560px,100%); background:#fff; color:#1d1f24; border-radius:10px; overflow:hidden; box-shadow:0 1px 0 rgba(0,0,0,.06),0 8px 24px rgba(0,0,0,.12); font:14px/1.5 -apple-system,"Segoe UI",system-ui,sans-serif; color-scheme:light; }
+.mail .mh{ background:#f4f5f7; border-bottom:1px solid #e3e5ea; padding:10px 14px; display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-size:12.5px; }
+.mail .mh b{ color:#6a6f7b; font-weight:500; } .mail .mh .subj{ grid-column:1/-1; font-size:15px; font-weight:600; color:#111; margin-top:4px; }
+.mail .mb{ padding:16px 16px 18px; }
+.mail pre{ margin:0; font:13px/1.55 ui-monospace,"SF Mono",Menlo,Consolas,monospace; white-space:pre-wrap; color:#1d1f24; }
+.mail .lbl{ font-size:11px; color:#6a6f7b; text-transform:uppercase; letter-spacing:.06em; padding:6px 14px; background:#fafbfc; border-top:1px solid #eceef2; }
+/* option B's html email */
+.hm{ background:#0f1115; padding:18px; }
+.hm .hc{ background:#1a1d24; border:1px solid #2a2f3a; border-radius:12px; overflow:hidden; color:#e8eaf0; }
+.hm .hbar{ display:flex; align-items:center; gap:8px; padding:10px 14px; background:#14171d; border-bottom:1px solid #2a2f3a; font:700 12px ui-monospace,Menlo,monospace; letter-spacing:.12em; color:#19d3b0; }
+.hm .hbar b{ color:#e8eaf0; }
+.hm .hbody{ padding:16px; display:flex; flex-direction:column; gap:12px; }
+.hm .big{ font:700 22px ui-monospace,Menlo,monospace; letter-spacing:.02em; }
+.hm .big.red{ color:#ff8f86; } .hm .big.teal{ color:#19d3b0; }
+.hm table{ border-collapse:collapse; font-size:13px; width:100%; } .hm td{ padding:4px 0; vertical-align:top; } .hm td:first-child{ color:#9aa3b5; width:42%; padding-right:10px; }
+.hm .cks{ display:flex; gap:6px; flex-wrap:wrap; } .hm .ck{ font:600 11.5px ui-monospace,Menlo,monospace; padding:3px 8px; border-radius:6px; background:#12151b; border:1px solid #2a2f3a; color:#cfd4de; }
+.hm .ck i{ color:#ff8f86; font-style:normal; }
+.hm .go{ align-self:flex-start; background:#19d3b0; color:#0f1115; font-weight:600; font-size:13px; padding:8px 14px; border-radius:8px; text-decoration:none; }
+.hm .foot{ font-size:11.5px; color:#6b7180; }
+.hm .bar{ height:8px; border-radius:4px; background:#12151b; position:relative; overflow:hidden; }
+.hm .bar span{ position:absolute; top:0; bottom:0; background:#ff6b5c; border-radius:4px; }
+/* phone lock-screen preview */
+.lock{ width:300px; border-radius:26px; padding:14px 10px 18px; background:linear-gradient(160deg,#30425c,#1b2333); color:#fff; display:flex; flex-direction:column; gap:8px; font:13px/1.35 -apple-system,system-ui,sans-serif; }
+.lock .clock{ text-align:center; font-size:38px; font-weight:300; letter-spacing:-.01em; margin:4px 0 6px; }
+.note{ background:rgba(255,255,255,.18); backdrop-filter:blur(8px); border-radius:14px; padding:9px 11px; }
+.note .app{ font-size:11px; opacity:.8; display:flex; justify-content:space-between; } .note b{ display:block; font-weight:600; margin-top:1px; } .note span{ opacity:.9; }
+
+/* ---------- the panel frame ---------- */
+.pf{ width:1080px; max-width:100%; border-radius:12px; overflow:hidden; border:1px solid #2a2f3a; display:grid; grid-template-columns:168px 1fr; min-height:520px; }
+.side{ background:#14171d; border-right:1px solid #2a2f3a; padding:14px 10px; display:flex; flex-direction:column; gap:2px; }
+.side .brand{ font:700 13px var(--pmono); letter-spacing:.12em; color:var(--teal); padding:2px 8px 12px; display:flex; align-items:center; gap:8px; } .side .brand b{ color:var(--tx); }
+.side a{ display:flex; align-items:center; gap:8px; padding:7px 8px; border-radius:8px; color:var(--mu); text-decoration:none; font-size:13px; position:relative; }
+.side a.on{ background:#19d3b014; color:var(--teal); }
+.side a .ct{ margin-left:auto; font:700 10px var(--pbody); background:#ff3b3b; color:#fff; border-radius:999px; padding:0 6px; line-height:16px; }
+.main{ padding:14px 16px 18px; display:flex; flex-direction:column; gap:12px; min-width:0; }
+.top{ display:flex; align-items:center; gap:10px; }
+.wdtitle{ font:700 13px var(--pmono); letter-spacing:.12em; color:var(--teal); }
+.small{ font-size:11.5px; } .grow{ flex:1; min-width:0; }
+.wdkey{ height:30px; padding:0 11px; border-radius:8px; display:inline-flex; align-items:center; gap:6px; font:600 11.5px var(--pbody); background:var(--pn); border:1px solid var(--ln); color:var(--soft); }
+.wdkey.pri{ background:var(--teal); border-color:var(--teal); color:#0f1115; } .wdkey.ghost{ background:transparent; }
+.search{ height:32px; border-radius:9px; background:var(--pn); border:1px solid var(--ln); padding:0 11px; font-size:12.5px; color:var(--dim); display:flex; align-items:center; width:260px; }
+.tiles{ display:grid; grid-template-columns:repeat(auto-fill,minmax(205px,1fr)); gap:10px; }
+.tile{ background:var(--pn); border:1px solid var(--ln); border-radius:12px; padding:11px 13px; display:flex; flex-direction:column; gap:7px; position:relative; min-width:0; }
+.tile.off{ opacity:.6; }
+.trow{ display:flex; align-items:center; gap:8px; min-width:0; }
+.wname{ font:700 13.5px var(--pmono); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dot{ width:8px; height:8px; border-radius:50%; background:var(--teal); flex:none; } .dot.off{ background:var(--dim); } .dot.red{ background:#ff6b5c; box-shadow:0 0 0 3px #ff6b5c33; } .dot.gold{ background:var(--gold); } .dot.blue{ background:var(--blue); }
+.stat{ display:flex; gap:12px; font-size:12px; color:var(--mu); flex-wrap:wrap; }
+.dims{ display:flex; gap:4px; flex-wrap:wrap; } .dim{ font-size:11px; color:var(--soft); background:#12151b; border:1px solid var(--ln); border-radius:6px; padding:1px 7px; }
+.pvp{ margin-left:auto; font:600 10px var(--pbody); color:var(--coral); background:#ff6b5c22; border:1px solid #ff6b5c55; border-radius:999px; padding:0 7px; }
+.say{ font-size:11.5px; color:var(--soft); line-height:1.4; }
+.say.red{ color:#ff8f86; } .say.gold{ color:var(--gold); } .say.blue{ color:var(--blue); }
+/* option A */
+.banner{ display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:10px; background:#3a1d1d; border:1px solid #5a2a2a; color:#ffd2ce; font-size:13px; flex-wrap:wrap; }
+.banner b{ color:#fff; } .banner .grow{ min-width:120px; }
+.banner + .banner{ background:#1b2433; border-color:#2c3d59; color:#cfe0ff; }
+.tile.a-red{ border-color:#ff6b5c88; background:linear-gradient(#ff6b5c10,#ff6b5c10),var(--pn); }
+.tile.a-blue{ border-color:#7fb2ff66; }
+.tile.a-gold{ border-color:#ffd23a66; }
+.hist{ background:var(--bg2); border:1px solid var(--ln); border-radius:12px; overflow:hidden; }
+.hist .hh{ display:flex; align-items:center; gap:10px; padding:9px 12px; border-bottom:1px solid var(--ln); }
+.hrow{ display:grid; grid-template-columns:92px 140px 1fr 90px 74px; gap:10px; align-items:center; padding:7px 12px; font-size:12.5px; border-top:1px solid #20242c; }
+.hrow:first-of-type{ border-top:0; }
+.hrow .t{ font-family:var(--pmono); color:var(--mu); font-size:11.5px; }
+.hrow .s{ font-family:var(--pmono); font-weight:600; }
+.hrow .m{ color:var(--mu); text-align:right; font-size:11.5px; }
+/* option B */
+.bgrid{ display:grid; grid-template-columns:1fr 300px; gap:12px; align-items:start; }
+.tile.b{ padding-left:16px; } .tile.b::before{ content:""; position:absolute; left:0; top:10px; bottom:10px; width:4px; border-radius:0 3px 3px 0; background:transparent; }
+.tile.b.red::before{ background:#ff6b5c; } .tile.b.gold::before{ background:var(--gold); } .tile.b.blue::before{ background:var(--blue); }
+.acol{ background:var(--bg2); border:1px solid var(--ln); border-radius:12px; display:flex; flex-direction:column; overflow:hidden; }
+.acol .hh{ display:flex; align-items:center; gap:8px; padding:9px 12px; border-bottom:1px solid var(--ln); }
+.tabs2{ display:grid; grid-template-columns:1fr 1fr; background:var(--pn); border:1px solid var(--ln); border-radius:8px; padding:2px; margin:10px 12px 4px; }
+.tabs2 span{ text-align:center; padding:4px 0; border-radius:6px; font-size:11.5px; color:var(--mu); } .tabs2 span.on{ background:var(--teal); color:#0f1115; font-weight:600; }
+.aitem{ padding:9px 12px; display:flex; flex-direction:column; gap:4px; border-top:1px solid #20242c; }
+.aitem:first-of-type{ border-top:0; }
+.aitem .r1{ display:flex; align-items:center; gap:8px; } .aitem .r1 .s{ font:600 12.5px var(--pmono); }
+.aitem .r2{ font-size:11.5px; color:var(--mu); }
+.tl{ display:flex; align-items:center; gap:0; margin-top:2px; }
+.tl i{ height:4px; flex:1; background:#2a2f3a; } .tl i.on{ background:#ff6b5c; } .tl i.g{ background:var(--gold); } .tl i.t{ background:var(--teal); }
+/* option C */
+.bell{ position:relative; width:32px; height:30px; border-radius:8px; border:1px solid var(--ln); background:var(--pn); display:grid; place-items:center; }
+.bell svg{ width:16px; height:16px; stroke:var(--soft); fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.bell .ct{ position:absolute; top:-6px; right:-6px; font:700 10px var(--pbody); background:#ff3b3b; color:#fff; border-radius:999px; padding:0 5px; line-height:16px; border:2px solid var(--bg); }
+.cwrap{ position:relative; }
+.drawer{ position:absolute; top:44px; right:0; width:360px; background:var(--bg2); border:1px solid var(--ln); border-radius:12px; box-shadow:0 14px 40px rgba(0,0,0,.5); z-index:2; overflow:hidden; }
+.drawer .hh{ display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--ln); }
+.drawer .sec{ font:700 10.5px var(--pmono); letter-spacing:.12em; color:var(--mu); padding:8px 12px 2px; }
+.tile.c-ring{ box-shadow:0 0 0 2px #ff6b5c; border-color:transparent; }
+.tile.c-ring2{ box-shadow:0 0 0 2px #7fb2ff88; border-color:transparent; }
+.tabtitle{ display:inline-flex; align-items:center; gap:8px; background:#2b2f37; color:#e8eaf0; font:12px system-ui,sans-serif; padding:6px 12px; border-radius:8px 8px 0 0; }
+.tabtitle i{ width:10px; height:10px; background:#19d3b0; border-radius:2px; }
+.chrome{ display:flex; flex-direction:column; width:1080px; max-width:100%; }
+.chrome .bar{ background:#202329; padding:6px 10px 0; border-radius:12px 12px 0 0; }
+.chrome .pf{ border-radius:0 0 12px 12px; }
+/* phones */
+.ph{ width:375px; flex:none; border-radius:28px; border:8px solid #050608; overflow:hidden; background:#0f1115; display:flex; flex-direction:column; }
+.ph .pt{ display:flex; align-items:center; gap:8px; padding:12px 14px 8px; background:#14171d; border-bottom:1px solid #2a2f3a; }
+.ph .pt .brand{ font:700 12px var(--pmono); letter-spacing:.12em; color:var(--teal); } .ph .pt .brand b{ color:var(--tx); }
+.ph .pm{ padding:12px; display:flex; flex-direction:column; gap:10px; }
+.ph .tiles{ grid-template-columns:1fr; }
+.ph .ptabs{ display:flex; justify-content:space-around; padding:8px 6px 12px; background:#14171d; border-top:1px solid #2a2f3a; font-size:10.5px; color:var(--mu); margin-top:auto; }
+.ph .ptabs span{ position:relative; } .ph .ptabs span.on{ color:var(--teal); }
+.ph .ptabs .ct{ position:absolute; top:-8px; right:-12px; font:700 9.5px var(--pbody); background:#ff3b3b; color:#fff; border-radius:999px; padding:0 5px; line-height:14px; }
+.ph .hrow{ grid-template-columns:1fr auto; gap:2px 10px; } .ph .hrow .t{ grid-column:1/-1; }
+.ph .drawer{ position:static; width:auto; box-shadow:none; }
+.pros{ margin:0; padding-left:18px; font-size:13px; color:var(--muted); } .pros li{ margin:2px 0; }
+
+/* set BO */
+.seg{ display:inline-grid; grid-auto-flow:column; background:var(--pn); border:1px solid var(--ln); border-radius:9px; padding:2px; }
+.seg span{ padding:5px 12px; border-radius:7px; font:600 11.5px var(--pbody); color:var(--mu); white-space:nowrap; }
+.seg span.on{ background:var(--teal); color:#0f1115; } .seg span.mt{ background:#ffd23a; color:#0f1115; } .seg span.pz{ background:#b58cff; color:#0f1115; }
+.banner.mt{ background:#2a2614; border-color:#5a4a1a; color:#f3e3a0; } .banner.mt b{ color:#fff3c4; }
+.banner.pz{ background:#241c33; border-color:#4a3a6a; color:#e2d4ff; } .banner.pz b{ color:#fff; }
+.banner.win{ background:#1b2433; border-color:#2c3d59; color:#cfe0ff; }
+.chip.mt{ color:var(--gold); background:#ffd23a1a; border-color:#ffd23a55; } .chip.pz{ color:#cbb2ff; background:#b58cff1f; border-color:#b58cff66; } .chip.win{ color:var(--blue); background:#7fb2ff1a; border-color:#7fb2ff55; }
+.box{ background:var(--bg2); border:1px solid var(--ln); border-radius:12px; overflow:hidden; }
+.box .hh{ display:flex; align-items:center; gap:10px; padding:9px 12px; border-bottom:1px solid var(--ln); flex-wrap:wrap; }
+.wrow{ display:grid; grid-template-columns:minmax(150px,1.3fr) 1fr 130px 1fr 60px; gap:10px; align-items:center; padding:8px 12px; font-size:12.5px; border-top:1px solid #20242c; }
+.wrow:first-of-type{ border-top:0; }
+.wrow .tm{ font:600 13px var(--pmono); color:var(--tx); } .wrow .mu2{ color:var(--mu); font-size:11.5px; }
+.pills{ display:flex; gap:4px; flex-wrap:wrap; } .pill{ font-size:11px; padding:1px 7px; border-radius:6px; border:1px solid var(--ln); background:#12151b; color:var(--soft); white-space:nowrap; }
+.pill.on{ border-color:var(--teal); color:var(--teal); background:#19d3b014; }
+.form{ display:flex; flex-direction:column; gap:10px; padding:12px; background:#151920; border-top:1px solid var(--ln); }
+.frow{ display:flex; gap:12px; align-items:center; flex-wrap:wrap; font-size:12px; color:var(--mu); }
+.frow > b{ width:90px; font-weight:600; color:var(--soft); }
+.tin{ height:32px; min-width:84px; border-radius:8px; background:var(--pn); border:1px solid var(--ln); display:inline-flex; align-items:center; padding:0 10px; font:600 13px var(--pmono); color:var(--tx); }
+.tin.wide{ min-width:240px; font:12.5px var(--pbody); color:var(--dim); }
+.live{ font-size:11.5px; color:var(--teal); }
+.modal{ width:420px; max-width:100%; background:var(--bg2); border:1px solid var(--ln); border-radius:12px; box-shadow:0 24px 60px rgba(0,0,0,.6); padding:16px; display:flex; flex-direction:column; gap:12px; }
+.modal h4{ margin:0; font-size:16px; } .modal p{ margin:0; font-size:13px; color:var(--soft); line-height:1.45; }
+.wdkey.vio{ border-color:#4a3a6a; color:#cbb2ff; } .wdkey.gold{ border-color:#5a4a1a; color:var(--gold); } .wdkey.danger{ background:#b58cff; border-color:#b58cff; color:#0f1115; }
+.twocol{ display:grid; grid-template-columns:300px 1fr; gap:12px; align-items:start; }
+.mode{ border:1px solid var(--ln); border-radius:10px; padding:10px 12px; display:flex; flex-direction:column; gap:3px; background:var(--pn); }
+.mode b{ font-size:13px; } .mode span{ font-size:11.5px; color:var(--mu); line-height:1.4; }
+.mode.sel{ border-color:var(--gold); box-shadow:0 0 0 3px #ffd23a22; } .mode .r{ display:flex; align-items:center; gap:8px; } .mode i{ width:12px; height:12px; border-radius:50%; border:2px solid var(--dim); flex:none; } .mode.sel i{ border-color:var(--gold); background:radial-gradient(var(--gold) 45%, transparent 50%); }
+.tl{ display:grid; grid-template-columns:120px 1fr; gap:6px 10px; align-items:center; font-size:12px; padding:12px; }
+.tl .nm{ font:600 12px var(--pmono); color:var(--soft); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.bar24{ position:relative; height:18px; background:#12151b; border:1px solid #232831; border-radius:5px; }
+.bar24 i{ position:absolute; top:2px; bottom:2px; background:var(--blue); border-radius:3px; min-width:4px; }
+.bar24 i.sel{ box-shadow:0 0 0 2px #fff; }
+.ticks{ display:flex; justify-content:space-between; font:10px var(--pmono); color:var(--dim); }
+.now{ position:absolute; top:-3px; bottom:-3px; width:2px; background:var(--coral); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:8px">
+    <h1>Times without alert emails: the refined look</h1>
+    <p class="lede">SU-179: BO A with D880 to D891. A switch for the whole network (ON, MAINTENANCE for 6 hours, PAUSED until resumed), RESTART WINDOWS as a list on WORLDS, and what staff see while alerts are off. Times are UK time. Server names are the network's; staff names and times are made up.</p>
+    <div class="setnav"><a href="#r1">R1 WORLDS</a><a href="#r2">R2 the window form</a><a href="#r3">R3 alerts off</a><a href="#r4">R4 a Moderator</a><a href="#r5">R5 a phone</a><a href="#r6">R6 the emails</a></div>
+  </header>
+
+  <section id="r1"><h2>R1 · WORLDS with restart windows (an Admin or Owner)</h2>
+    <div class="card"><p>The switch sits in the WORLDS header. The windows list is between the tiles and RECENT ALERTS, each with ⋯ for CHANGE and REMOVE (REMOVE asks SURE? for 3 seconds). "now" marks a window open at this moment. A server inside its window turns blue; if it goes quiet there, RECENT ALERTS gets a grey WINDOW row with no email. Still down when the window ends: it is checked at once, and an alert follows about 80 seconds later.</p>
+    <div class="stage dk" style="background:#0b0d11">
+        <div class="pf">
+          <div class="side"><div class="brand">BSP <b>STAFF</b></div><a>Players</a><a>Map</a><a class="on">Worlds</a><a>Chat</a><a>Shops</a><a>Kits</a><a>Staff</a></div>
+          <div class="main">
+            <div class="banner win"><span class="chip win">RESTART WINDOW</span><span class="grow"><b>BSP-Spawn</b> and <b>BSP-Sanctuary</b> are in their restart window until 06:10: no alerts for them until then.</span></div>
+            <div class="top"><span class="wdtitle">WORLDS</span><span class="mu small">7 servers · 5 online</span><span class="grow"></span><span class="mu small">Alerts</span><span class="seg"><span class="on">ON</span><span>MAINTENANCE</span><span>PAUSED</span></span></div>
+            <div class="tiles">
+              <div class="tile a-blue"><div class="trow"><i class="dot blue"></i><span class="wname">BSP-Spawn</span><span class="chip win" style="margin-left:auto">WINDOW</span></div><div class="say blue">Restart window 06:00 to 06:10 · no alerts until 06:10</div></div>
+              <div class="tile a-blue"><div class="trow"><i class="dot blue"></i><span class="wname">BSP-Sanctuary</span><span class="chip win" style="margin-left:auto">WINDOW</span></div><div class="say blue">Restart window 06:00 to 06:10 · no alerts until 06:10</div></div>
+              <div class="tile"><div class="trow"><i class="dot"></i><span class="wname">BSP-Boulderbrook</span><span class="pvp">PvP</span></div><div class="stat"><span>9 online</span><span>31.4 ms</span></div></div>
+              <div class="tile"><div class="trow"><i class="dot"></i><span class="wname">BSP-Frostwarf</span></div><div class="stat"><span>11 online</span><span>28.2 ms</span></div></div>
+            </div>
+            <div class="box">
+              <div class="hh"><span class="wdtitle" style="font-size:11.5px">RESTART WINDOWS</span><span class="mu small">UK time · no alerts for these servers inside these times</span><span class="grow"></span><span class="wdkey pri">+ ADD WINDOW</span></div>
+              <div class="wrow"><span class="pills"><span class="pill">BSP-Spawn</span><span class="pill">BSP-Sanctuary</span></span><span class="mu2">Every day</span><span class="tm">06:00 – 06:10</span><span class="mu2">Mrgregles · 28 Nov <span class="live">· now</span></span><span class="wdkey ghost" style="justify-content:center">⋯</span></div>
+              <div class="wrow"><span class="pills"><span class="pill">All servers</span></span><span class="mu2">Every day</span><span class="tm">12:00 – 12:08</span><span class="mu2">Mrgregles · 28 Nov</span><span class="wdkey ghost" style="justify-content:center">⋯</span></div>
+              <div class="wrow"><span class="pills"><span class="pill">BSP-Moongrove</span></span><span class="mu2">Sun</span><span class="tm">03:30 – 04:15</span><span class="mu2">Rook · backups</span><span class="wdkey ghost" style="justify-content:center">⋯</span></div>
+              <div class="form">
+                <div class="frow"><b>Servers</b><span class="pills"><span class="pill">All servers</span><span class="pill on">BSP-Frostwarf</span><span class="pill on">BSP-Boulderbrook</span><span class="pill">BSP-Moongrove</span><span class="pill">BSP-Stormfall</span><span class="pill">BSP-SafeRoom</span><span class="pill">BSP-Spawn</span><span class="pill">BSP-Sanctuary</span></span></div>
+                <div class="frow"><b>Days</b><span class="pills"><span class="pill on">Every day</span><span class="pill">Mon</span><span class="pill">Tue</span><span class="pill">Wed</span><span class="pill">Thu</span><span class="pill">Fri</span><span class="pill">Sat</span><span class="pill">Sun</span><span class="pill">One date…</span></span></div>
+                <div class="frow"><b>From</b><span class="tin">06:00</span><b style="width:auto">to</b><span class="tin">06:12</span><span>12 minutes; a window may run past midnight</span></div>
+                <div class="frow"><b>Note</b><span class="tin wide">Daily restart (optional)</span></div>
+                <div class="frow"><span class="grow"></span><span class="wdkey ghost">CANCEL</span><span class="wdkey pri">SAVE WINDOW</span></div>
+              </div>
+            </div>
+            <div class="hist"><div class="hh"><span class="wdtitle" style="font-size:11.5px">RECENT ALERTS</span><span class="mu small">the last 7 days</span></div>
+              <div class="hrow"><span class="t">today 06:00</span><span class="s">BSP-Spawn</span><span><span class="chip win">WINDOW</span> <span class="mu small">down 06:00 to 06:04, inside its window</span></span><span class="m">no email</span><span class="m">back 06:04</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      </div></section>
+
+  <section id="r2"><h2>R2 · the window form</h2>
+    <div class="card"><p>Servers: All servers, or any of them. Days: Every day, any weekdays, or One date (a date box appears). From and to are typed or picked to the minute; to before from runs past midnight, and the line says how long. SAVE stays greyed until it makes sense, saying why.</p>
+      <div class="stage dk" style="background:#0b0d11"><div class="box" style="width:min(820px,100%)">
+        <div class="form" style="border-top:0">
+          <div class="frow"><b>Servers</b><span class="pills"><span class="pill on">All servers</span><span class="pill">BSP-Frostwarf</span><span class="pill">BSP-Boulderbrook</span><span class="pill">BSP-Moongrove</span><span class="pill">BSP-Stormfall</span><span class="pill">BSP-SafeRoom</span><span class="pill">BSP-Spawn</span><span class="pill">BSP-Sanctuary</span></span></div>
+          <div class="frow"><b>Days</b><span class="pills"><span class="pill">Every day</span><span class="pill">Mon</span><span class="pill">Tue</span><span class="pill">Wed</span><span class="pill">Thu</span><span class="pill">Fri</span><span class="pill">Sat</span><span class="pill">Sun</span><span class="pill on">One date</span></span><span class="tin">Sat 5 Dec 2026</span></div>
+          <div class="frow"><b>From</b><span class="tin">23:50</span><b style="width:auto">to</b><span class="tin">00:20</span><span>30 minutes, past midnight into Sunday</span></div>
+          <div class="frow"><b>Note</b><span class="tin wide" style="color:var(--soft)">Modpack update</span></div>
+          <div class="frow"><span class="mu small">Not saved yet</span><span class="grow"></span><span class="wdkey ghost">CANCEL</span><span class="wdkey pri">SAVE WINDOW</span></div>
+        </div>
+        <div class="form">
+          <div class="frow"><b>From</b><span class="tin">06:00</span><b style="width:auto">to</b><span class="tin">06:00</span><span style="color:#ff8f86">From and to are the same time.</span><span class="grow"></span><span class="wdkey pri" style="opacity:.4">SAVE WINDOW</span></div>
+          <div class="frow"><b>Servers</b><span style="color:#ff8f86">Choose All servers or at least one server.</span></div>
+        </div>
+      </div></div></div></section>
+
+  <section id="r3"><h2>R3 · alerts off: maintenance and pause</h2>
+    <div class="card"><p>MAINTENANCE needs no confirm and lasts 6 hours; pressed again while on, 6 more hours. PAUSED asks first. While either is on: no server is checked, no alert and no email (the panel-cannot-hear one included); alerts already open stay open and still send their back email. The strip is on every tab, with its key to turn alerts back on. When maintenance ends by itself, servers still down are checked at once.</p>
+      <div class="stage dk" style="background:#0b0d11;flex-direction:column;align-items:center">
+        <div class="pf" style="min-height:0"><div class="side"><div class="brand">BSP <b>STAFF</b></div><a>Players</a><a>Map</a><a class="on">Worlds</a><a>Chat</a><a>Shops</a><a>Kits</a><a>Staff</a></div><div class="main">
+          <div class="banner mt"><span class="chip mt">MAINTENANCE</span><span class="grow"><b>Alerts are off</b> for maintenance since 14:02 (Rook). On again by themselves at 20:02.</span><span class="wdkey gold">ALERTS ON</span></div>
+          <div class="top"><span class="wdtitle">WORLDS</span><span class="mu small">7 servers · 3 online</span><span class="grow"></span><span class="mu small">Alerts</span><span class="seg"><span>ON</span><span class="mt">MAINTENANCE · 5 H 12</span><span>PAUSED</span></span></div>
+          <div class="tiles">
+            <div class="tile"><div class="trow"><i class="dot off"></i><span class="wname">BSP-Frostwarf</span></div><div class="stat"><span>off · last heard 48 min ago · not checked during maintenance</span></div></div>
+            <div class="tile"><div class="trow"><i class="dot"></i><span class="wname">BSP-Boulderbrook</span><span class="pvp">PvP</span></div><div class="stat"><span>9 online</span><span>31.4 ms</span></div></div>
+          </div>
+        </div></div>
+        <div class="banner pz" style="width:min(1080px,100%)"><span class="chip pz">PAUSED</span><span class="grow"><b>Alerts are paused</b> since Fri 18:40 (Mrgregles), 1 day 20 h: no alerts and no emails until someone resumes them.</span><span class="wdkey vio">RESUME ALERTS</span></div>
+        <div class="modal">
+          <h4>Pause every server alert?</h4>
+          <p>No server is checked and no alert email goes until someone presses <b>RESUME ALERTS</b>, however long that is. An email says you paused them.</p>
+          <p style="color:var(--mu)">For a few hours of work, use MAINTENANCE instead: it turns itself off after 6 hours.</p>
+          <div class="frow"><span class="grow"></span><span class="wdkey ghost">CANCEL</span><span class="wdkey danger">PAUSE ALERTS</span></div>
+        </div>
+      </div></div></section>
+
+  <section id="r4"><h2>R4 · a Moderator</h2>
+    <div class="card"><p>Moderators see the switch, the windows and the strips; every key is greyed with "Admin". The strip's ALERTS ON or RESUME key is not shown to them.</p>
+      <div class="stage dk" style="background:#0b0d11"><div class="box" style="width:min(1000px,100%)">
+        <div class="hh"><span class="wdtitle" style="font-size:11.5px">WORLDS</span><span class="grow"></span><span class="mu small">Alerts</span><span class="seg" style="opacity:.55"><span class="on">ON</span><span>MAINTENANCE</span><span>PAUSED</span></span><span class="wdkey ghost" style="opacity:.55">Admin</span></div>
+        <div class="hh"><span class="wdtitle" style="font-size:11.5px">RESTART WINDOWS</span><span class="grow"></span><span class="wdkey pri" style="opacity:.4">+ ADD WINDOW · Admin</span></div>
+        <div class="wrow"><span class="pills"><span class="pill">BSP-Spawn</span><span class="pill">BSP-Sanctuary</span></span><span class="mu2">Every day</span><span class="tm">06:00 – 06:10</span><span class="mu2">Mrgregles · 28 Nov</span><span></span></div>
+      </div></div></div></section>
+
+  <section id="r5"><h2>R5 · a phone</h2>
+    <div class="card"><p>The switch under the WORLDS title, full width; each window a card; the form one field under another. Everything works on a phone.</p>
+      <div class="stage dk" style="background:#0b0d11"><div class="ph">
+        <div class="pt"><span class="brand">BSP <b>STAFF</b></span></div>
+        <div class="pm">
+          <div class="banner mt" style="font-size:12.5px"><span class="chip mt">MAINTENANCE</span><span class="grow"><b>Alerts are off</b> until 20:02 (Rook).</span><span class="wdkey gold">ON</span></div>
+          <div class="top"><span class="wdtitle">WORLDS</span><span class="mu small">7 · 3 online</span></div>
+          <span class="seg" style="display:grid;grid-template-columns:1fr 1fr 1fr;text-align:center"><span>ON</span><span class="mt">MAINT.</span><span>PAUSED</span></span>
+          <div class="box"><div class="hh"><span class="wdtitle" style="font-size:11.5px">RESTART WINDOWS</span><span class="grow"></span><span class="wdkey pri">+ ADD</span></div>
+            <div class="wrow" style="grid-template-columns:1fr auto"><span class="pills"><span class="pill">BSP-Spawn</span><span class="pill">BSP-Sanctuary</span></span><span class="tm">06:00–06:10</span><span class="mu2">Every day · Mrgregles</span><span class="wdkey ghost">⋯</span></div>
+            <div class="wrow" style="grid-template-columns:1fr auto"><span class="pills"><span class="pill">All servers</span></span><span class="tm">12:00–12:08</span><span class="mu2">Every day · Mrgregles</span><span class="wdkey ghost">⋯</span></div>
+          </div>
+        </div>
+        <div class="ptabs"><span>Players</span><span>Map</span><span class="on">Worlds</span><span>Chat</span><span>More</span></div>
+      </div></div></div></section>
+
+  <section id="r6"><h2>R6 · the emails (D885, D887)</h2>
+    <div class="card"><p>Plain text as the alert emails (BK A). Maintenance turned on or off by hand sends nothing.</p>
+      <div class="stage">
+        <div class="mail"><div class="mh"><b>From</b><span>BSP staff panel</span><b>To</b><span>owner</span><span class="subj">Server alerts paused by Mrgregles</span></div>
+          <div class="mb"><pre>Server alerts were paused at 18:40:12 (Friday 27 November, UK time) by
+Mrgregles on the staff panel. No server is checked and no alert email
+goes until someone presses RESUME ALERTS on WORLDS.</pre></div>
+          <div class="lbl">resumed</div>
+          <div class="mh"><b>From</b><span>BSP staff panel</span><b>To</b><span>owner</span><span class="subj">Server alerts are back on</span></div>
+          <div class="mb"><pre>Server alerts were resumed at 14:55:03 (Sunday 29 November, UK time) by
+Rook, after 1 day 20 hours paused. Servers still down are checked now.</pre></div>
+          <div class="lbl">maintenance ended by itself</div>
+          <div class="mh"><b>From</b><span>BSP staff panel</span><b>To</b><span>owner</span><span class="subj">Server alerts are back on after 6 hours of maintenance</span></div>
+          <div class="mb"><pre>Maintenance mode was turned on by Rook at 14:02:30 (Sunday 29 November,
+UK time) and ended by itself at 20:02:30. Servers still down are checked
+now: an alert follows for any that does not answer.</pre></div>
+        </div>
+      </div></div></section>
+</div>
+</body>
+</html>

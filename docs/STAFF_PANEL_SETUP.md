@@ -628,6 +628,12 @@ Cloudflare and passes the address's visitors to the panel. Nothing comes in thro
   `ALERT_SERVERS` (each game server as `Name=host:port`, so the panel can tell frozen from crashed). The panel's console
   `alerts` says whether email is on and which variable is missing; `test-email` sends a test. The panel needs no new
   grant: its table `panel_alerts` is made in `bsp_panel` when it starts.
+- **Updating to panel 0.12.0 (times without alert emails).** Nothing new on the game servers, no new grant and no new
+  variable: update the panel as above.
+- **Times without alert emails.** On WORLDS, Admins and Owners add RESTART WINDOWS (for the scheduled restarts: the
+  servers, the days, from and to in UK time), switch to MAINTENANCE (no alerts for 6 hours, then on again by itself
+  with an email) or PAUSED (no alerts until someone presses RESUME ALERTS; asks first; emails when paused and resumed).
+  Kept in `bsp_panel` (`panel_alert_windows`, `panel_alert_mode`), so a pause survives a panel restart.
 - **Restarts.** The panel, Redis, MariaDB and the game servers can each be restarted on their own: each reconnects by
   itself (Redis within 30 seconds). A game server that starts before MariaDB answers waits for it (its console says
   `storage connected` when it does) and refuses banned players from its own copy of the bans meanwhile.

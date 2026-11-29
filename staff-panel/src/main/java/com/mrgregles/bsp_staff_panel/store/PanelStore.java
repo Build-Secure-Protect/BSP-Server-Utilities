@@ -270,6 +270,29 @@ public interface PanelStore {
     /** Forgets ended alerts that began before {@code beforeMs}; returns how many. */
     int pruneAlerts(long beforeMs) throws Exception;
 
+    /**
+     * A restart window (SU-179, D881, D882): {@code servers} comma separated, empty for all; {@code days} one bit a weekday
+     * (Monday 1, Sunday 64) or 0 with {@code onDate} ({@code yyyy-MM-dd}); from and to in minutes of the day, UK time, to
+     * before from running past midnight. {@code <prefix>panel_alert_windows}.
+     */
+    record AlertWindowRow(long id, String servers, int days, String onDate, int fromMin, int toMin, String note, String byName, long atMs) {
+    }
+
+    List<AlertWindowRow> alertWindows() throws Exception;
+
+    /** Saves a window, new or changed. */
+    void saveAlertWindow(AlertWindowRow row) throws Exception;
+
+    void removeAlertWindow(long id) throws Exception;
+
+    /** Whether alerts are on, in maintenance (until a time) or paused (SU-179, D885 to D887): one row, {@code <prefix>panel_alert_mode}. */
+    record AlertModeRow(String mode, long sinceMs, long untilMs, String byName) {
+    }
+
+    Optional<AlertModeRow> alertMode() throws Exception;
+
+    void saveAlertMode(AlertModeRow row) throws Exception;
+
     // ------------------------------------------------------------------ the TOTEMS page (SU-97, D613 to D622)
 
     /**

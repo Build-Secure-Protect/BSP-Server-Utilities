@@ -88,6 +88,7 @@ public final class Letters {
             case NOT_BACK -> "is not back after its restart";
             case SLOW -> "is very slow";
             case PANEL -> "cannot hear the game servers";
+            case WINDOW -> "is down inside its restart window";
         };
     }
 
@@ -104,7 +105,7 @@ public final class Letters {
                 case UNKNOWN -> "The panel has no address to check whether it is running.";
             };
             case SLOW -> "It has taken more than " + ms(a.threshold) + " (under " + Math.round(1000 / Math.max(50, a.threshold)) + " TPS) since " + time(a.since) + ".";
-            case PANEL -> "";
+            case PANEL, WINDOW -> "";
         };
     }
 
@@ -117,6 +118,7 @@ public final class Letters {
             case NOT_BACK -> "Look at its console in Pterodactyl, and start it if it is stopped.";
             case SLOW -> "Look at it in game or in Pterodactyl's console.";
             case PANEL -> "Look at the BSP-Staff-Panel console in Pterodactyl.";
+            case WINDOW -> "";
         };
     }
 
@@ -231,6 +233,7 @@ public final class Letters {
             case NOT_BACK -> "not back after a planned restart";
             case SLOW -> "very slow";
             case PANEL -> "";
+            case WINDOW -> "down inside its restart window";
         };
         return indent + "Out for        " + length(a.backMs - a.since) + " (" + time(a.since) + " to " + time(a.backMs) + ")\n"
                 + indent + "What it was    " + what + "\n"
@@ -241,5 +244,23 @@ public final class Letters {
     public Letter test(long now, String by) {
         return new Letter("Test email from the BSP staff panel", "This is a test email from the BSP staff panel, sent at " + time(now) + " (" + day(now) + ", UK time)"
                 + (by == null || by.isBlank() ? "" : " by " + by) + ".\n\nServer alerts come to this address the same way. Nothing needs doing.\n");
+    }
+
+    /** Alerts paused from the panel (D887). */
+    public Letter paused(String by, long now) {
+        return new Letter("Server alerts paused by " + by, "Server alerts were paused at " + time(now) + " (" + day(now) + ", UK time) by " + by
+                + " on the staff panel. No server is checked and no alert email goes until someone presses RESUME ALERTS on WORLDS.\n");
+    }
+
+    /** Alerts resumed after a pause (D887). */
+    public Letter resumed(String by, long now, long pausedSince) {
+        return new Letter("Server alerts are back on", "Server alerts were resumed at " + time(now) + " (" + day(now) + ", UK time) by " + by
+                + (pausedSince > 0 ? ", after " + length(now - pausedSince) + " paused" : "") + ". Servers still down are checked now.\n");
+    }
+
+    /** Maintenance mode ran out after 6 hours (D885). */
+    public Letter maintenanceEnded(QuietTimes.State ended, long now) {
+        return new Letter("Server alerts are back on after 6 hours of maintenance", "Maintenance mode was turned on by " + ended.by() + " at " + time(ended.since())
+                + " (" + day(ended.since()) + ", UK time) and ended by itself at " + time(now) + ". Servers still down are checked now: an alert follows for any that does not answer.\n");
     }
 }

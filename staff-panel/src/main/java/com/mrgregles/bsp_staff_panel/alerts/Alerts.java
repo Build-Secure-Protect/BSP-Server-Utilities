@@ -25,6 +25,7 @@ public final class Alerts {
     private final MailQueue mail;
     private final Letters letters;
     private final Runnable stop;
+    private QuietTimes quiet;
 
     private Alerts(AlertSettings settings, ServerWatch watch, MailQueue mail, Letters letters, Runnable stop) {
         this.settings = settings;
@@ -32,6 +33,92 @@ public final class Alerts {
         this.mail = mail;
         this.letters = letters;
         this.stop = stop;
+    }
+
+    /** Restart windows, maintenance and pause (SU-179), kept in the panel's database. */
+    public Alerts withQuiet(QuietTimes q) {
+        this.quiet = q;
+        watch.quiet(q);
+        return this;
+    }
+
+    public QuietTimes quiet() {
+        return quiet;
+    }
+
+    /**
+     * An Admin or Owner turns alerts on, into maintenance or paused (D880 to D887): the words for the page. Pausing and
+     * resuming send an email saying who (D887); maintenance by hand sends none.
+     */
+    public JsonObject setMode(String who, String whoEmail, String mode, boolean sure) {
+        JsonObject o = new JsonObject();
+        if (quiet == null) {
+            o.addProperty("ok", false);
+            o.addProperty("message", "Server alerts are not set up on this panel.");
+            return o;
+        }
+        try {
+            QuietTimes.State before = quiet.setMode(who, whoEmail, mode, sure);
+            QuietTimes.State now = quiet.state();
+            long at = now.since(); // the moment of the change, on the panel's own clock
+            if (now.mode() == QuietTimes.Mode.PAUSED) {
+                tell(letters.paused(who, at));
+            } else if (now.mode() == QuietTimes.Mode.ON && before.mode() == QuietTimes.Mode.PAUSED) {
+                tell(letters.resumed(who, at, before.since()));
+            }
+            o.addProperty("ok", true);
+            o.addProperty("message", switch (now.mode()) {
+                case ON -> "Server alerts are on.";
+                case MAINTENANCE -> "Maintenance mode: alerts off until " + Letters.time(now.until()) + " (UK time).";
+                case PAUSED -> "Server alerts are paused until someone resumes them.";
+            });
+        } catch (QuietTimes.Refused r) {
+            o.addProperty("ok", false);
+            o.addProperty("message", r.getMessage());
+        }
+        return o;
+    }
+
+    public JsonObject saveWindow(String who, String whoEmail, JsonObject b) {
+        JsonObject o = new JsonObject();
+        try {
+            if (quiet == null) {
+                throw new QuietTimes.Refused("Server alerts are not set up on this panel.");
+            }
+            o.addProperty("id", String.valueOf(quiet.saveWindow(who, whoEmail, b)));
+            o.addProperty("ok", true);
+            o.addProperty("message", "Restart window saved.");
+        } catch (QuietTimes.Refused r) {
+            o.addProperty("ok", false);
+            o.addProperty("message", r.getMessage());
+        }
+        return o;
+    }
+
+    public JsonObject removeWindow(String whoEmail, String id) {
+        JsonObject o = new JsonObject();
+        try {
+            if (quiet == null) {
+                throw new QuietTimes.Refused("Server alerts are not set up on this panel.");
+            }
+            quiet.removeWindow(whoEmail, id);
+            o.addProperty("ok", true);
+            o.addProperty("message", "Restart window removed.");
+        } catch (QuietTimes.Refused r) {
+            o.addProperty("ok", false);
+            o.addProperty("message", r.getMessage());
+        }
+        return o;
+    }
+
+    private void tell(Letters.Letter l) {
+        if (mail.ready()) {
+            mail.send(l, err -> {
+                if (err != null) {
+                    System.err.println("[panel] the email \"" + l.subject() + "\" did not go: " + err);
+                }
+            });
+        }
     }
 
     /**
@@ -59,6 +146,7 @@ public final class Alerts {
         });
         Letters letters = new Letters(publicUrl);
         ServerWatch watch = new ServerWatch(System::currentTimeMillis, settings, PortKnock::knock, mail, saver, letters);
+        QuietTimes quiet = new QuietTimes(System::currentTimeMillis, store, Letters.UK); // before the first tick: a pause survives a restart
         if (!demo) {
             try {
                 for (PanelStore.WebRow r : store.webServers()) {
@@ -103,7 +191,7 @@ public final class Alerts {
             ticks.shutdownNow();
             mail.close();
             saves.shutdown();
-        });
+        }).withQuiet(quiet);
     }
 
     /** Tests: alerts made of these parts, with no thread of their own. */

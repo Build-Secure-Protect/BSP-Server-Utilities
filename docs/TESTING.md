@@ -3307,3 +3307,52 @@ alerts; a NOT BACK in the demo (it comes 5 minutes after the start and was not w
 3. GIVE TO… yourself while online with room: it lands at once; to someone offline: it lands at their next join.
 4. A player's card › KITS › SHOW: their records; RESET a once-only kit: they can take it again.
 5. The game's LOG tab shows "Kit edits" by "<name> (panel)".
+
+## 2026-11-29: times without alerts, the panel's side (SU-179)
+
+D880 to D891. The rules are built and tested; the WORLDS controls (look BO A, refined page
+`tools/preview/alertwindows_refined.html`) wait for the owner's confirmation of that page.
+
+**Headless:** JUnit 218/218. `QuietTimesTest` (13): inside its window a server is not checked, gets a grey WINDOW row
+with no email and no red strip, and coming back inside it sends nothing; still down at the window's end it is checked
+then and alerted for (dated from when it was last heard); windows past midnight, on some weekdays, on one date, for
+all servers; the form's refusals (same times, no servers, no days, a past date, 24:00, a bad name) and changes and
+removals, each logged; maintenance stops every alert for 6 hours then emails "back on after 6 hours of maintenance"
+and checks a server still down at once; pressed again, 6 more hours from then with who turned it on kept; pausing
+needs the confirm, lasts two days and more, raises not even the panel-cannot-hear alert, and emails when paused and
+when resumed; an alert open when alerts go off stays open and still sends its back email; a pause survives a restart;
+a server stopped an hour before the panel started is not watched, one restarting when it started is followed;
+Brevo's "525 Unauthorized IP address" is worded as an address to allow, not a password. `AlertsPanelTest` +1: a
+Moderator gets `canEdit` false and 403 on every change; an Owner adds a window, is refused a pause without the confirm,
+pauses with it, and a Moderator then reads PAUSED.
+
+**Untested live:** all of it until the WORLDS controls are built and the panel is installed.
+
+## 2026-11-29: times without alerts on WORLDS (SU-180)
+
+Look BO A, confirmed in D892 (`tools/preview/alertwindows_refined.html`, R1 to R6).
+
+**Headless:** JUnit 218/218 (the rules and routes are SU-179's tests; the page is checked in the browser).
+
+**Browser pane, `--demo`** (DemoAlerts: windows for BSP-Spawn 06:00 to 06:10 every day, all servers 12:00 to 12:08
+every day, and one for Frostwarf on today's date round now): at 1024 px the switch in the WORLDS header with ON lit,
+the blue WINDOW strip and Frostwarf's blue tile ("Restart window until …"), RESTART WINDOWS with "now" on the open one;
++ ADD WINDOW's form: "Choose All servers or at least one server." until a server is picked, the length shown ("30
+minutes, past midnight into the next day" for 23:50 to 00:20), SAVE WINDOW adding the row (Moongrove, Sun, 23:50 to
+00:20, Backups); MAINTENANCE lit with "5 H 59" and the gold strip "Alerts are off for maintenance since … On again by
+themselves at …" with ALERTS ON, the checking server's gold line gone; PAUSED opening the confirm (CANCEL, PAUSE
+ALERTS) and the violet strip on another tab (Map) with RESUME ALERTS; no line promising an alert while paused, tiles
+"not checked while alerts are off"; at 375 px the strip, the switch and the window rows (servers and time, then days,
+then who) with no sideways scroll. The form keeps its choices when the page is drawn again under it. No console error
+from the alerts.
+
+**Not checked in the browser:** a Moderator's greyed view (the demo has one login; `AlertsPanelTest` checks
+`canEdit` false and the 403s), the 6-hour end and its email (JUnit), real emails.
+
+**On the network** (after installing the panel):
+1. On WORLDS, add a window for the scheduled restarts (for example all servers, every day, the minutes round 06:00 and
+   12:00). At the next restart: no email; RECENT ALERTS has grey WINDOW rows if a server was quiet for more than 20
+   seconds; a server still down when its window ends gets an alert about a minute later.
+2. MAINTENANCE: the gold strip on every tab; stop a quiet test server: no email; ALERTS ON: an alert about a minute later.
+3. PAUSED: the confirm, the violet strip, an email "Server alerts paused by …"; RESUME ALERTS: "Server alerts are back
+   on". Panel console `stop` then start: still paused.

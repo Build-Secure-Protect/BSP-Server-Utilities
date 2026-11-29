@@ -540,6 +540,10 @@ class AlertsTest {
         final Thread t;
 
         FakeSmtp(boolean offersStartTls, boolean acceptAuth) throws Exception {
+            this(offersStartTls, acceptAuth ? "235 ok" : "535 5.7.8 Username and Password not accepted");
+        }
+
+        FakeSmtp(boolean offersStartTls, String authReply) throws Exception {
             t = new Thread(() -> {
                 try (Socket s = ss.accept()) {
                     BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
@@ -562,7 +566,7 @@ class AlertsTest {
                         if (u.startsWith("EHLO")) {
                             out.write(("250-fake\r\n" + (offersStartTls ? "250-STARTTLS\r\n" : "") + "250 AUTH PLAIN LOGIN\r\n").getBytes());
                         } else if (u.startsWith("AUTH")) {
-                            out.write((acceptAuth ? "235 ok\r\n" : "535 5.7.8 Username and Password not accepted\r\n").getBytes());
+                            out.write((authReply + "\r\n").getBytes());
                         } else if (u.startsWith("MAIL") || u.startsWith("RCPT")) {
                             out.write("250 ok\r\n".getBytes());
                         } else if (u.equals("DATA")) {

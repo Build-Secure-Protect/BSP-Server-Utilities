@@ -596,6 +596,7 @@ public final class PanelServer {
             case "/api/ban", "/api/ban/edit", "/api/ban/lift" -> banChange(ex, id, path, body);
             case "/api/alerts" -> alertsGet(ex, id); // SU-167
             case "/api/alerts/test" -> alertsTest(ex, id);
+            case "/api/alerts/mode", "/api/alerts/window/save", "/api/alerts/window/remove" -> alertsChange(ex, id, path, body); // SU-179
             case "/api/staff/add" -> staffAdd(ex, id, body);
             case "/api/staff/action" -> staffAction(ex, id, body);
             case "/api/chat/search" -> chatSearch(ex, id, body);
@@ -861,7 +862,40 @@ public final class PanelServer {
             return;
         }
         JsonObject o = al.watch().json(a.get().rank == Rank.OWNER);
+        if (al.quiet() != null) { // restart windows, maintenance and pause (SU-179)
+            long now = clock.getAsLong();
+            JsonObject q = al.quiet().json(now);
+            o.add("quiet", q.get("mode"));
+            o.add("windows", q.get("windows"));
+            o.addProperty("today", al.quiet().today(now));
+        }
+        o.addProperty("canEdit", a.get().rank.atLeast(Rank.ADMIN)); // D880
         o.addProperty("ok", true);
+        json(ex, 200, o);
+    }
+
+    /** An Admin's or Owner's change to restart windows, maintenance or pause (D880; logged by the quiet times, D889). */
+    private void alertsChange(HttpExchange ex, AccessJwt.Identity id, String path, JsonObject b) throws Exception {
+        Optional<Account> a = session(ex, id);
+        if (a.isEmpty()) {
+            json(ex, 401, refused("Log in again."));
+            return;
+        }
+        if (!a.get().rank.atLeast(Rank.ADMIN)) {
+            json(ex, 403, refused("Only Admins and Owners change server alerts."));
+            return;
+        }
+        com.mrgregles.bsp_staff_panel.alerts.Alerts al = alerts;
+        if (al == null) {
+            json(ex, 200, refused("Server alerts are not set up on this panel."));
+            return;
+        }
+        Account me = a.get();
+        JsonObject o = switch (path) {
+            case "/api/alerts/mode" -> al.setMode(me.mcName, me.email, str(b, "mode"), bool(b, "sure"));
+            case "/api/alerts/window/save" -> al.saveWindow(me.mcName, me.email, b);
+            default -> al.removeWindow(me.email, str(b, "id"));
+        };
         json(ex, 200, o);
     }
 

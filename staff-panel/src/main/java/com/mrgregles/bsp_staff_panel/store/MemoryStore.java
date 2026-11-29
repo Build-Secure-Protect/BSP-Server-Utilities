@@ -491,6 +491,34 @@ public final class MemoryStore implements PanelStore {
         return before - alertRows.size();
     }
 
+    private final java.util.Map<Long, AlertWindowRow> windowRows = new java.util.LinkedHashMap<>();
+    private AlertModeRow modeRow;
+
+    @Override
+    public synchronized List<AlertWindowRow> alertWindows() {
+        return List.copyOf(windowRows.values());
+    }
+
+    @Override
+    public synchronized void saveAlertWindow(AlertWindowRow row) {
+        windowRows.put(row.id(), row);
+    }
+
+    @Override
+    public synchronized void removeAlertWindow(long id) {
+        windowRows.remove(id);
+    }
+
+    @Override
+    public synchronized Optional<AlertModeRow> alertMode() {
+        return Optional.ofNullable(modeRow);
+    }
+
+    @Override
+    public synchronized void saveAlertMode(AlertModeRow row) {
+        modeRow = row;
+    }
+
     // ------------------------------------------------------------------ the TOTEMS page (SU-97)
 
     private final List<Steal> stealRows = new ArrayList<>();

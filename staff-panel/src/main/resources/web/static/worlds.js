@@ -115,6 +115,7 @@ const Worlds = (() => {
     const all = st.grid ? st.grid.servers : [];
     head.appendChild(el("span", "mu wdsmall", all.length ? all.length + " servers · " + all.filter((s) => s.live).length + " online" : ""));
     head.appendChild(el("span", "grow"));
+    if (typeof AlertsView !== "undefined") head.appendChild(AlertsView.modeSwitch()); // ON, MAINTENANCE, PAUSED (SU-180, R1)
     const q = el("input", "search wdsearch"); q.type = "text"; q.placeholder = "Find a region on any server"; q.value = st.gq; q.dataset.keep = "wd:gq";
     q.addEventListener("input", () => { st.gq = q.value; drawFound(); });
     head.appendChild(q);
@@ -126,7 +127,10 @@ const Worlds = (() => {
     all.forEach((s) => tiles.appendChild(tile(s)));
     if (!all.length) tiles.appendChild(el("div", "note", "No game server is sending to the panel."));
     box.appendChild(tiles);
-    if (typeof AlertsView !== "undefined") box.appendChild(AlertsView.recentBox(typeof me !== "undefined" ? me : null)); // SU-168
+    if (typeof AlertsView !== "undefined") {
+      box.appendChild(AlertsView.windowsBox(typeof me !== "undefined" ? me : null, all.map((x) => x.server))); // RESTART WINDOWS (SU-180, R1)
+      box.appendChild(AlertsView.recentBox(typeof me !== "undefined" ? me : null)); // SU-168
+    }
     drawFound();
   }
   function tile(s) {
@@ -782,7 +786,11 @@ const Worlds = (() => {
   }
   addEventListener("resize", () => { if (host && st.view === "server") drawTable(); });
   // the alerts changed: the grid's tiles and RECENT ALERTS are drawn again (SU-168); never under an open editor
-  if (typeof AlertsView !== "undefined") AlertsView.onChange(() => { if (host && st.view === "grid" && !st.edit) draw(); });
+  if (typeof AlertsView !== "undefined") AlertsView.onChange(() => {
+    const a = document.activeElement; // never under a window form someone is typing in (the next change draws it)
+    if (AlertsView.editing() && a && a.closest && a.closest(".awform") && (a.tagName === "INPUT" || a.tagName === "TEXTAREA") && a.type !== "button") return;
+    if (host && st.view === "grid" && !st.edit) draw();
+  });
   addEventListener("keydown", (ev) => { if (ev.key === "Escape" && host && st.edit) closeEditor(false); });
   return { mount, unmount, home, edit, onLive };
 })();

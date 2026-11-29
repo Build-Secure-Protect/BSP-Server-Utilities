@@ -137,6 +137,11 @@ public final class JdbcStore implements PanelStore {
                     + " players INT NOT NULL, mspt DOUBLE NOT NULL, checks VARCHAR(200) NOT NULL, emailed_ms BIGINT NOT NULL, email_note VARCHAR(255) NOT NULL,"
                     + " back_ms BIGINT NOT NULL, back_emailed_ms BIGINT NOT NULL, ended_ms BIGINT NOT NULL, note VARCHAR(255) NOT NULL,"
                     + " KEY since (since_ms)) DEFAULT CHARSET=utf8mb4"); // SU-167: server alerts, 30 days
+            st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "panel_alert_windows (id BIGINT NOT NULL PRIMARY KEY, servers VARCHAR(1000) NOT NULL,"
+                    + " days INT NOT NULL, on_date VARCHAR(10) NOT NULL, from_min INT NOT NULL, to_min INT NOT NULL, note VARCHAR(120) NOT NULL,"
+                    + " by_name VARCHAR(32) NOT NULL, at_ms BIGINT NOT NULL) DEFAULT CHARSET=utf8mb4"); // SU-179: restart windows
+            st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "panel_alert_mode (id INT NOT NULL PRIMARY KEY, mode VARCHAR(12) NOT NULL,"
+                    + " since_ms BIGINT NOT NULL, until_ms BIGINT NOT NULL, by_name VARCHAR(32) NOT NULL) DEFAULT CHARSET=utf8mb4"); // SU-179: maintenance, pause
         }
     }
 
@@ -1230,6 +1235,65 @@ public final class JdbcStore implements PanelStore {
         try (PreparedStatement ps = conn().prepareStatement("DELETE FROM " + prefix + "panel_alerts WHERE ended_ms <> 0 AND since_ms < ?")) {
             ps.setLong(1, beforeMs);
             return ps.executeUpdate();
+        }
+    }
+
+    // ------------------------------------------------------------------ restart windows, maintenance and pause (SU-179)
+
+    @Override
+    public synchronized List<AlertWindowRow> alertWindows() throws SQLException {
+        List<AlertWindowRow> out = new ArrayList<>();
+        try (Statement st = conn().createStatement(); ResultSet rs = st.executeQuery("SELECT id, servers, days, on_date, from_min, to_min, note, by_name, at_ms FROM "
+                + prefix + "panel_alert_windows ORDER BY from_min, id")) {
+            while (rs.next()) {
+                out.add(new AlertWindowRow(rs.getLong(1), rs.getString(2), rs.getInt(3), rs.getString(4), rs.getInt(5), rs.getInt(6), rs.getString(7), rs.getString(8), rs.getLong(9)));
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public synchronized void saveAlertWindow(AlertWindowRow r) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("INSERT INTO " + prefix + "panel_alert_windows (id, servers, days, on_date, from_min, to_min, note, by_name, at_ms)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE servers = VALUES(servers), days = VALUES(days), on_date = VALUES(on_date),"
+                + " from_min = VALUES(from_min), to_min = VALUES(to_min), note = VALUES(note), by_name = VALUES(by_name), at_ms = VALUES(at_ms)")) {
+            ps.setLong(1, r.id());
+            ps.setString(2, cut(r.servers(), 1000));
+            ps.setInt(3, r.days());
+            ps.setString(4, cut(r.onDate(), 10));
+            ps.setInt(5, r.fromMin());
+            ps.setInt(6, r.toMin());
+            ps.setString(7, cut(r.note(), 120));
+            ps.setString(8, cut(r.byName(), 32));
+            ps.setLong(9, r.atMs());
+            ps.executeUpdate();
+        }
+    }
+
+    @Override
+    public synchronized void removeAlertWindow(long id) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("DELETE FROM " + prefix + "panel_alert_windows WHERE id = ?")) {
+            ps.setLong(1, id);
+            ps.executeUpdate();
+        }
+    }
+
+    @Override
+    public synchronized java.util.Optional<AlertModeRow> alertMode() throws SQLException {
+        try (Statement st = conn().createStatement(); ResultSet rs = st.executeQuery("SELECT mode, since_ms, until_ms, by_name FROM " + prefix + "panel_alert_mode WHERE id = 1")) {
+            return rs.next() ? java.util.Optional.of(new AlertModeRow(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getString(4))) : java.util.Optional.empty();
+        }
+    }
+
+    @Override
+    public synchronized void saveAlertMode(AlertModeRow r) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("INSERT INTO " + prefix + "panel_alert_mode (id, mode, since_ms, until_ms, by_name) VALUES (1, ?, ?, ?, ?)"
+                + " ON DUPLICATE KEY UPDATE mode = VALUES(mode), since_ms = VALUES(since_ms), until_ms = VALUES(until_ms), by_name = VALUES(by_name)")) {
+            ps.setString(1, cut(r.mode(), 12));
+            ps.setLong(2, r.sinceMs());
+            ps.setLong(3, r.untilMs());
+            ps.setString(4, cut(r.byName(), 32));
+            ps.executeUpdate();
         }
     }
 }

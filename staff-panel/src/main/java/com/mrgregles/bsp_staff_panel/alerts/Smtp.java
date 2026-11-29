@@ -166,7 +166,7 @@ public final class Smtp {
             line("AUTH PLAIN " + b64.encodeToString(both));
             Reply r = reply();
             if (r.code != 235) {
-                throw new Failed("the mail server refused the sign-in (" + r.code + " " + r.text + "): check SMTP_USER and SMTP_PASSWORD (Gmail needs an app password)");
+                throw refusedSignIn(r);
             }
             return;
         }
@@ -177,8 +177,20 @@ public final class Smtp {
         line(b64.encodeToString(settings.password().getBytes(StandardCharsets.UTF_8)));
         Reply r = reply();
         if (r.code != 235) {
-            throw new Failed("the mail server refused the sign-in (" + r.code + " " + r.text + "): check SMTP_USER and SMTP_PASSWORD (Gmail needs an app password)");
+            throw refusedSignIn(r);
         }
+    }
+
+    /**
+     * A refused sign-in in words that say what to do: an address the mail service has not allowed (Brevo's authorised
+     * IPs) is not a wrong password (seen on the network, 2026-11-27).
+     */
+    private static Failed refusedSignIn(Reply r) {
+        String said = r.code + " " + r.text;
+        if (said.toLowerCase(Locale.ROOT).matches(".*\\b(ip|address)\\b.*")) {
+            return new Failed("the mail service refused this server's internet address (" + said + "): allow it in the mail service's settings (Brevo: Security, Authorised IPs)");
+        }
+        return new Failed("the mail service refused the sign-in (" + said + "): check SMTP_USER and SMTP_PASSWORD (the service's SMTP login and key)");
     }
 
     /** The message as it goes after DATA, ending with the lone dot: plain text, base64, so no line can start with a dot. */

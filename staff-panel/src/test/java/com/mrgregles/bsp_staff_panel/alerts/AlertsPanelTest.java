@@ -57,7 +57,7 @@ class AlertsPanelTest {
         Letters letters = new Letters(URL);
         watch = new ServerWatch(clock::get, s, a -> ServerWatch.Port.OPEN, mail, store::saveAlert, letters);
         feed.onSnapshot(watch::heard);
-        server = new PanelServer("127.0.0.1", 0, URL, gate, auth, store, feed, clock::get).withAlerts(Alerts.of(s, watch, mail, letters)).start();
+        server = new PanelServer("127.0.0.1", 0, URL, gate, auth, store, feed, clock::get).withAlerts(Alerts.of(s, watch, mail, letters).withQuiet(new QuietTimes(clock::get, store, Letters.UK))).start();
     }
 
     @AfterEach
@@ -135,5 +135,27 @@ class AlertsPanelTest {
         assertTrue(heard, "the page is told within a second and reads /api/alerts again");
         r.body().close();
         assertEquals("RESTARTING", json(post("/api/alerts", "owner@bsp.test", owner, "{}")).getAsJsonObject("servers").getAsJsonObject("BSP-Spawn").get("state").getAsString());
+    }
+
+    @Test
+    void only_admins_and_owners_change_windows_maintenance_and_pause() throws Exception {
+        String owner = setUp("owner@bsp.test", auth.createOwner("owner@bsp.test", "Mrgregles").token());
+        JsonObject added = json(post("/api/staff/add", "owner@bsp.test", owner, "{\"email\":\"ana@bsp.test\",\"mcName\":\"Ana_Mod\",\"rank\":\"MODERATOR\"}"));
+        String mod = setUp("ana@bsp.test", added.get("link").getAsString().substring((URL + "/setup#").length()));
+        assertFalse(json(post("/api/alerts", "ana@bsp.test", mod, "{}")).get("canEdit").getAsBoolean(), "a Moderator sees them greyed (D880)");
+        assertEquals(403, post("/api/alerts/mode", "ana@bsp.test", mod, "{\"mode\":\"MAINTENANCE\"}").statusCode());
+        assertEquals(403, post("/api/alerts/window/save", "ana@bsp.test", mod, "{\"all\":true,\"days\":[\"Mon\"],\"from\":\"06:00\",\"to\":\"06:10\"}").statusCode());
+        JsonObject asOwner = json(post("/api/alerts", "owner@bsp.test", owner, "{}"));
+        assertTrue(asOwner.get("canEdit").getAsBoolean());
+        assertEquals("ON", asOwner.getAsJsonObject("quiet").get("mode").getAsString());
+        JsonObject saved = json(post("/api/alerts/window/save", "owner@bsp.test", owner, "{\"all\":true,\"days\":[\"Mon\",\"Tue\"],\"from\":\"06:00\",\"to\":\"06:10\",\"note\":\"Restart\"}"));
+        assertTrue(saved.get("ok").getAsBoolean(), saved.toString());
+        JsonObject paused = json(post("/api/alerts/mode", "owner@bsp.test", owner, "{\"mode\":\"PAUSED\"}"));
+        assertFalse(paused.get("ok").getAsBoolean(), "pausing needs the confirm");
+        assertTrue(json(post("/api/alerts/mode", "owner@bsp.test", owner, "{\"mode\":\"PAUSED\",\"sure\":true}")).get("ok").getAsBoolean());
+        JsonObject now = json(post("/api/alerts", "ana@bsp.test", mod, "{}"));
+        assertEquals("PAUSED", now.getAsJsonObject("quiet").get("mode").getAsString(), "everyone sees it");
+        assertEquals(1, now.getAsJsonArray("windows").size());
+        assertTrue(json(post("/api/alerts/window/remove", "owner@bsp.test", owner, "{\"id\":\"" + saved.get("id").getAsString() + "\"}")).get("ok").getAsBoolean());
     }
 }

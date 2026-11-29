@@ -1411,3 +1411,50 @@ input.ktn5 { width: 70px; }
 .ktselrow .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ktdrawer .shdbody { max-height: calc(100vh - 220px); }
 .ktrec > .grow { flex: 1; min-width: 0; }
+
+/* times without alerts (SU-180, look BO A, D892): the switch, the strips, the pause confirm, RESTART WINDOWS */
+.almode { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.alseg { display: inline-grid; grid-auto-flow: column; background: var(--pn); border: 1px solid var(--ln); border-radius: 9px; padding: 2px; }
+.alseg button { background: none; border: 0; padding: 5px 11px; border-radius: 7px; font: 600 11.5px var(--body); color: var(--mu); white-space: nowrap; cursor: pointer; }
+.alseg button:disabled { cursor: default; }
+.alseg.dim { opacity: .55; }
+.alseg button.on.m-on { background: var(--teal); color: #0f1115; }
+.alseg button.on.m-maintenance { background: var(--gold); color: #0f1115; }
+.alseg button.on.m-paused { background: var(--vio); color: #0f1115; }
+.dimkey { opacity: .55; pointer-events: none; }
+.almsgok { color: var(--teal); }
+.albanner.ab-pause { background: #241c33; border-color: #4a3a6a; color: #e2d4ff; }
+.albanner.ab-pause .alkey { border-color: #4a3a6a; color: #cbb2ff; }
+.alchip.alc-pause { color: #cbb2ff; background: #b58cff1f; border-color: #b58cff66; }
+.almodalbg { position: fixed; inset: 0; background: rgba(5, 6, 8, .6); z-index: 40; display: grid; place-items: center; padding: 16px; }
+.almodal { width: 420px; max-width: 100%; background: var(--bg2); border: 1px solid var(--ln); border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,.6); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.almodal h4 { margin: 0; font-size: 16px; } .almodal p { margin: 0; font-size: 13px; color: var(--soft); line-height: 1.45; } .almodal p.mu { color: var(--mu); }
+.almodalkeys { display: flex; justify-content: flex-end; gap: 8px; }
+.alpausekey { background: var(--vio); border-color: var(--vio); color: #0f1115; }
+.alwin { background: var(--bg2); border: 1px solid var(--ln); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+.alwrow { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; padding: 8px 12px; font-size: 12.5px; border-top: 1px solid #20242c; }
+.alhh + .alwrow { border-top: 0; }
+.alpills { display: flex; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.alpill { font-size: 11px; padding: 1px 7px; border-radius: 6px; border: 1px solid var(--ln); background: #12151b; color: var(--soft); white-space: nowrap; }
+.alpill.alpb { cursor: pointer; font-family: var(--body); padding: 3px 9px; }
+.alpill.on { border-color: var(--teal); color: var(--teal); background: #19d3b014; }
+.altm { font: 600 13px var(--mono); color: var(--tx); white-space: nowrap; }
+.alby { min-width: 0; }
+.alnow { color: var(--teal); }
+.alwkeys { display: flex; gap: 6px; justify-content: flex-end; }
+.aldanger { color: var(--coral) !important; border-color: #5a2a2a !important; }
+.awform { display: flex; flex-direction: column; gap: 10px; padding: 12px; background: #151920; border-top: 1px solid var(--ln); }
+.alfrow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--mu); }
+.alfrow > b { width: 70px; font-weight: 600; color: var(--soft); flex: none; }
+.alfrow > b.alto { width: auto; }
+input.altime { height: 34px; width: auto; min-width: 110px; font: 600 13px var(--mono); padding: 0 8px; border-radius: 8px; }
+input.alnote { height: 34px; flex: 1; min-width: 180px; max-width: 420px; font-size: 13px; border-radius: 8px; }
+.alwrow > .alpills { grid-column: 1; grid-row: 1; }
+.alwrow > .altm { grid-column: 2; grid-row: 1; text-align: right; }
+.alwrow > .aldays { grid-column: 1; grid-row: 2; }
+.alwrow > .alby { grid-column: 1; grid-row: 3; }
+.alwrow > .alwkeys { grid-column: 2; grid-row: 2 / span 2; align-self: end; }
+@media (min-width: 900px) {
+  .alwrow { grid-template-columns: minmax(160px, 1.4fr) minmax(90px, 1fr) 130px minmax(120px, 1fr) auto; }
+  .alwrow > .alpills, .alwrow > .altm, .alwrow > .aldays, .alwrow > .alby, .alwrow > .alwkeys { grid-column: auto; grid-row: auto; text-align: left; align-self: center; }
+}
