@@ -19,10 +19,11 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * The staff panel's kits on the game server (SU-171; D838 to D867), through the real BSP-Core jar (1.27.2, {@code BspKits}
- * VERSION 3) loaded in the dev run: every action as the panel signs it, BSP-Core's answers in the panel's shape, refusals as
- * sentences (D860), the stamp check, a player's records with the next time worked out, the snapshot's {@code kits},
- * {@code kitsOn} and {@code kitsAt}; and on an older BSP-Core, what each version answers (D859). The test world persists, so
+ * The staff panel's kits on the game server (SU-171; D838 to D867; SU-176, D870 to D874), through the real BSP-Core jar
+ * (1.29.1, {@code BspKits} VERSION 4) loaded in the dev run: every action as the panel signs it, BSP-Core's answers in the
+ * panel's shape, refusals as sentences (D860), a refused item named by its row (D872), the stamp check, a player's records with
+ * BSP-Core's next time (D873), the snapshot's {@code kits}, {@code kitsOn}, {@code kitsAt} and {@code kitClash} (D874); and on
+ * an older BSP-Core, what each version answers (D859, D870). The test world persists, so
  * every kit made here has an id of its own and is deleted afterwards, also when a check fails.
  */
 @GameTestHolder(BSPServerUtilities.MODID)
@@ -76,8 +77,8 @@ public class WebKitsGameTests {
         WebActions.useForTests(KEY, null, null);
         WebAgent.useForTests(true, null, null);
         try {
-            if (WebKits.version() < 3) {
-                h.fail("BSP-Core 1.27.2 with BspKits VERSION 3 is not loaded in this run (VERSION " + WebKits.version() + ")");
+            if (WebKits.version() < 4) {
+                h.fail("BSP-Core 1.29.1 with BspKits VERSION 4 is not loaded in this run (VERSION " + WebKits.version() + ")");
             }
             body.run(server);
         } finally {
@@ -191,9 +192,9 @@ public class WebKitsGameTests {
             WebActions.Answer clear = act(server, "ADMIN", "kit_icon", "\"kit\":\"" + id + "\",\"icon\":null,\"edited\":" + stamp(server, id));
             h.assertTrue(clear.ok() && read(server, id).getAsJsonObject("icon").get("item").getAsString().isEmpty(), "icon cleared: the first item shows");
             WebActions.Answer unknown = act(server, "ADMIN", "kit_items", "\"kit\":\"" + id + "\",\"one\":true,\"items\":[{\"item\":\"minecraft:no_such_item_here\",\"count\":1,\"nbt\":\"\"}],\"edited\":" + stamp(server, id));
-            h.assertTrue(!unknown.ok() && unknown.message().startsWith("An item was refused") && unknown.message().endsWith("(the one you just changed)"), "bad_item (D860): " + unknown.message());
+            h.assertTrue(!unknown.ok() && unknown.message().startsWith("Slot 1 (minecraft:no_such_item_here) was refused: an item this server does not know"), "bad_item, its row named (D872): " + unknown.message());
             WebActions.Answer shape = act(server, "ADMIN", "kit_items", "\"kit\":\"" + id + "\",\"items\":[{\"item\":\"minecraft:dirt\",\"count\":0}],\"edited\":" + stamp(server, id));
-            h.assertTrue(!shape.ok() && shape.message().startsWith("An item was refused"), "a count of 0 never reaches BSP-Core: " + shape.message());
+            h.assertTrue(!shape.ok() && shape.message().startsWith("Slot 1 (") && data(shape).get("row").getAsInt() == 0, "a count of 0 never reaches BSP-Core: " + shape.message());
             int max = data(act(server, "MODERATOR", "kit_choices", "")).getAsJsonObject("choices").get("maxItems").getAsInt();
             StringBuilder many = new StringBuilder();
             for (int i = 0; i <= max; i++) {
@@ -286,5 +287,179 @@ public class WebKitsGameTests {
             WebAgent.useReal();
         }
         h.succeed();
+    }
+
+    private static final String RULES = "was refused: an item this server does not know, more than a stack, data too long or too deep, an InventorySync placeholder, or a Shatter Totem or credit ticket inside another item.";
+
+    private static String items(String... rows) {
+        return "[" + String.join(",", rows) + "]";
+    }
+
+    private static String row(String item, int count) {
+        return "{\"item\":\"" + item + "\",\"count\":" + count + ",\"nbt\":\"\"}";
+    }
+
+    @GameTest(template = SetupGameTests.EMPTY)
+    public void a_refused_item_is_named_by_its_row_from_version_4(GameTestHelper h) {
+        with(h, server -> {
+            String id = fresh();
+            h.assertTrue(act(server, "OWNER", "kit_create", "\"kit\":\"" + id + "\",\"name\":\"Rows\"").ok(), "made");
+            WebActions.Answer unknown = act(server, "ADMIN", "kit_items", "\"kit\":\"" + id + "\",\"items\":" + items(row("minecraft:iron_ingot", 3), row("minecraft:no_such_item_here", 1)) + ",\"edited\":" + stamp(server, id));
+            h.assertTrue(!unknown.ok() && data(unknown).get("row").getAsInt() == 1 && unknown.message().equals("Slot 2 (minecraft:no_such_item_here) " + RULES),
+                    "BSP-Core's Answer.row, shown from 1 (D872): " + unknown.message() + " " + unknown.data());
+            WebActions.Answer big = act(server, "ADMIN", "kit_items", "\"kit\":\"" + id + "\",\"items\":" + items(row("minecraft:diamond_sword", 5)) + ",\"edited\":" + stamp(server, id));
+            h.assertTrue(!big.ok() && data(big).get("row").getAsInt() == 0 && big.message().startsWith("Slot 1 (") && big.message().endsWith(") " + RULES)
+                    && !big.message().startsWith("Slot 1 (minecraft:"), "more than a stack, named as this server says it: " + big.message());
+            WebActions.Answer own = act(server, "ADMIN", "kit_items", "\"kit\":\"" + id + "\",\"items\":" + items(row("minecraft:iron_ingot", 1), row("minecraft:bread", 2), row("minecraft:dirt", 0)) + ",\"edited\":" + stamp(server, id));
+            h.assertTrue(!own.ok() && data(own).get("row").getAsInt() == 2 && own.message().startsWith("Slot 3 ("), "the mod's own check names the row too: " + own.message());
+            WebActions.Answer icon = act(server, "ADMIN", "kit_icon", "\"kit\":\"" + id + "\",\"icon\":{\"item\":\"minecraft:no_such_item_here\",\"nbt\":\"\"},\"edited\":" + stamp(server, id));
+            h.assertTrue(!icon.ok() && data(icon).get("row").getAsInt() == -1 && icon.message().equals("The icon " + RULES), "the icon: row -1 (D872): " + icon.message() + " " + icon.data());
+            WebActions.Answer iconData = act(server, "ADMIN", "kit_icon", "\"kit\":\"" + id + "\",\"icon\":{\"item\":\"minecraft:diamond\",\"nbt\":{\"a\":1}},\"edited\":" + stamp(server, id));
+            h.assertTrue(!iconData.ok() && data(iconData).get("row").getAsInt() == -1 && iconData.message().startsWith("The icon was refused"), "the icon, the mod's own check: " + iconData.message());
+            h.assertTrue(read(server, id).getAsJsonArray("items").size() == 0, "nothing was saved");
+            WebActions.Answer fine = act(server, "ADMIN", "kit_items", "\"kit\":\"" + id + "\",\"items\":" + items(row("minecraft:bread", 2)) + ",\"edited\":" + stamp(server, id));
+            h.assertTrue(fine.ok() && !data(fine).has("row"), "a saved list names no row: " + fine.data());
+            WebKits.versionForTests(3);
+            WebActions.Answer old = act(server, "ADMIN", "kit_items", "\"kit\":\"" + id + "\",\"one\":true,\"items\":" + items(row("minecraft:no_such_item_here", 1)) + ",\"edited\":" + stamp(server, id));
+            h.assertTrue(!old.ok() && !data(old).has("row") && old.message().startsWith("An item was refused") && old.message().endsWith("(the one you just changed)"),
+                    "VERSION 3: the whole list refused, as before (D870): " + old.message());
+            WebActions.Answer oldOwn = act(server, "ADMIN", "kit_items", "\"kit\":\"" + id + "\",\"items\":" + items(row("minecraft:dirt", 0)) + ",\"edited\":" + stamp(server, id));
+            h.assertTrue(!oldOwn.ok() && !data(oldOwn).has("row") && oldOwn.message().startsWith("An item was refused"), "VERSION 3, the mod's own check: " + oldOwn.message());
+            WebKits.versionForTests(null);
+            h.assertTrue(act(server, "OWNER", "kit_delete", "\"kit\":\"" + id + "\",\"edited\":" + stamp(server, id)).ok(), "deleted");
+        });
+    }
+
+    private static JsonObject recordOf(MinecraftServer server, UUID player, String kit) {
+        WebActions.Answer rec = act(server, "MODERATOR", "kit_records", "\"player\":\"" + player + "\"");
+        WebActions.Answer rows = rec.ok() && rec.later() != null ? rec.later().getNow(null) : null; // at once on a server alone
+        if (rows == null) {
+            return null;
+        }
+        for (JsonElement e : data(rows).getAsJsonArray("rows")) {
+            if (e.getAsJsonObject().get("kit").getAsString().equals(kit)) {
+                return e.getAsJsonObject();
+            }
+        }
+        return new JsonObject();
+    }
+
+    @GameTest(template = SetupGameTests.EMPTY)
+    public void the_next_time_is_bsp_cores_own_from_version_4(GameTestHelper h) {
+        with(h, server -> {
+            String id = fresh();
+            UUID player = UUID.randomUUID();
+            h.assertTrue(act(server, "OWNER", "kit_create", "\"kit\":\"" + id + "\",\"name\":\"Next\"").ok(), "made");
+            h.assertTrue(act(server, "ADMIN", "kit_set", "\"kit\":\"" + id + "\",\"field\":\"cooldownSeconds\",\"value\":3600,\"edited\":" + stamp(server, id)).ok(), "a cooldown");
+            h.assertTrue(act(server, "ADMIN", "kit_items", "\"kit\":\"" + id + "\",\"items\":" + items(row("minecraft:bread", 1)) + ",\"edited\":" + stamp(server, id)).ok(), "items");
+            h.assertTrue(act(server, "ADMIN", "kit_give", "\"kit\":\"" + id + "\",\"player\":\"" + player + "\"").ok(), "given, owed");
+            JsonObject r = recordOf(server, player, id);
+            h.assertTrue(r != null && r.has("nextMs") && r.has("again") && r.get("again").getAsLong() == r.get("nextMs").getAsLong() && r.get("again").getAsLong() == 0,
+                    "VERSION 4: again is Record.nextMs (D873), any time for a gift not yet taken: " + r);
+            WebKits.versionForTests(3);
+            JsonObject r3 = recordOf(server, player, id);
+            h.assertTrue(r3 != null && !r3.has("nextMs") && r3.has("again") && r3.get("again").getAsLong() == 0, "VERSION 3: worked out here, one next time (D870): " + r3);
+            WebKits.versionForTests(null);
+            // taken a moment ago: BSP-Core says an hour from now; the mod's own reckoning, its clock moved two hours on, would say now (audit)
+            long taken = System.currentTimeMillis();
+            for (var row : com.mrgregles.bsp_core.kit.KitLedger.get(server).redeems(player)) {
+                if (row.kit.equals(id) && row.scope.isEmpty()) {
+                    row.count = 1;
+                    row.lastMs = taken;
+                }
+            }
+            WebKits.clockForTests(() -> taken + 7_200_000L);
+            try {
+                JsonObject t4 = recordOf(server, player, id);
+                h.assertTrue(t4 != null && t4.get("nextMs").getAsLong() >= taken + 3_600_000L && t4.get("again").getAsLong() == t4.get("nextMs").getAsLong(),
+                        "VERSION 4: again is BSP-Core's nextMs, not worked out here (D873): " + t4);
+                WebKits.versionForTests(3);
+                JsonObject t3 = recordOf(server, player, id);
+                h.assertTrue(t3 != null && t3.get("again").getAsLong() == 0, "VERSION 3: worked out here on the mod's clock: " + t3);
+            } finally {
+                WebKits.versionForTests(null);
+                WebKits.clockForTests(null);
+            }
+            h.assertTrue(act(server, "OWNER", "kit_delete", "\"kit\":\"" + id + "\",\"edited\":" + stamp(server, id)).ok(), "deleted while owed");
+            JsonObject gone = recordOf(server, player, id);
+            h.assertTrue(gone != null && gone.size() == 0, "a delete takes every player's record of the kit with it: " + gone);
+        });
+    }
+
+    private static void hear(MinecraftServer server, String kit, boolean deleted, boolean heard) {
+        net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new com.mrgregles.bsp_core.api.event.KitEvent.Changed(server, kit, "Elsewhere", deleted, heard));
+    }
+
+    private static JsonArray clashes(MinecraftServer server) {
+        JsonObject snap = WebSnapshot.build(server, "alpha", List.of(), System.currentTimeMillis());
+        return snap.has("kitClash") ? snap.getAsJsonArray("kitClash") : new JsonArray();
+    }
+
+    @GameTest(template = SetupGameTests.EMPTY)
+    public void a_change_another_server_replaced_goes_into_the_snapshot(GameTestHelper h) {
+        with(h, server -> {
+            long[] now = {System.currentTimeMillis()};
+            WebKits.forgetClashesForTests();
+            WebKits.clockForTests(() -> now[0]);
+            try {
+                String id = fresh();
+                h.assertTrue(act(server, "OWNER", "kit_create", "\"kit\":\"" + id + "\",\"name\":\"Clash\"").ok(), "made");
+                h.assertTrue(act(server, "ADMIN", "kit_set", "\"kit\":\"" + id + "\",\"field\":\"name\",\"value\":\"Clash Two\",\"edited\":" + stamp(server, id)).ok(), "saved here");
+                h.assertTrue(clashes(server).size() == 0, "the panel's own change is no clash (BSP-Core's own event is not heard)");
+                hear(server, id, false, false);
+                hear(server, id + "x", false, true);
+                h.assertTrue(clashes(server).size() == 0, "a change here, or heard for another kit, is no clash");
+                long at = WebKits.kitsAt();
+                now[0] += 5_000;
+                hear(server, id, false, true);
+                JsonArray c = clashes(server);
+                h.assertTrue(c.size() == 1 && c.get(0).getAsJsonObject().get("kit").getAsString().equals(id) && c.get(0).getAsJsonObject().get("mine").getAsString().equals("change")
+                        && !c.get(0).getAsJsonObject().get("gone").getAsBoolean() && c.get(0).getAsJsonObject().get("name").getAsString().equals("Elsewhere")
+                        && c.get(0).getAsJsonObject().get("at").getAsLong() == now[0], "heard within the minute: a clash (D874): " + c);
+                h.assertTrue(WebKits.kitsAt() > at, "and kitsAt moved, so a snapshot goes at once (D845)");
+                hear(server, id, false, true);
+                h.assertTrue(clashes(server).size() == 1, "one clash for one change");
+                now[0] += WebKits.CLASH_MS + 1;
+                h.assertTrue(clashes(server).size() == 0, "a minute later it is out of the snapshot");
+                h.assertTrue(act(server, "ADMIN", "kit_set", "\"kit\":\"" + id + "\",\"field\":\"price\",\"value\":5,\"edited\":" + stamp(server, id)).ok(), "saved again");
+                now[0] += WebKits.CLASH_MS + 1;
+                hear(server, id, false, true);
+                h.assertTrue(clashes(server).size() == 0, "heard after the minute: no clash");
+                h.assertTrue(act(server, "OWNER", "kit_delete", "\"kit\":\"" + id + "\",\"edited\":" + stamp(server, id)).ok(), "deleted here");
+                hear(server, id, false, true);
+                JsonArray d = clashes(server);
+                h.assertTrue(d.size() == 1 && d.get(0).getAsJsonObject().get("mine").getAsString().equals("delete") && !d.get(0).getAsJsonObject().get("gone").getAsBoolean(),
+                        "a lost delete: the kit is back (D874): " + d);
+                WebKits.versionForTests(3);
+                h.assertTrue(clashes(server).size() == 0, "VERSION 3: no kitClash (D870)");
+                String other = fresh();
+                h.assertTrue(act(server, "OWNER", "kit_create", "\"kit\":\"" + other + "\",\"name\":\"Old\"").ok(), "made on VERSION 3");
+                WebKits.versionForTests(null);
+                hear(server, other, true, true);
+                h.assertTrue(clashes(server).size() == 1, "a change made while VERSION 3 is not watched");
+            } finally {
+                WebKits.clockForTests(null);
+                WebKits.forgetClashesForTests();
+            }
+        });
+    }
+
+    @GameTest(template = SetupGameTests.EMPTY)
+    public void a_server_still_reading_the_kits_says_so_and_changes_nothing(GameTestHelper h) {
+        with(h, server -> {
+            WebKits.readyForTests(false);
+            try {
+                JsonObject snap = WebSnapshot.build(server, "alpha", List.of(), System.currentTimeMillis());
+                h.assertTrue(!snap.get("kits").getAsBoolean() && snap.get("kitsWait").getAsBoolean() && !snap.has("kitsAt"), "kitsWait, not \"no kits\" (D862): " + snap);
+                for (String action : List.of("kit_list", "kit_read", "kit_create", "kit_set", "kit_give", "kit_delete")) {
+                    WebActions.Answer a = act(server, "OWNER", action, "\"kit\":\"zz_never\",\"name\":\"Never\",\"edited\":1");
+                    h.assertTrue(!a.ok() && a.message().startsWith("This server has not finished reading the network's kits"), action + " while not ready (D862): " + a.message());
+                }
+                h.assertTrue(act(server, "MODERATOR", "kit_choices", "").ok(), "the pickers are still answered");
+            } finally {
+                WebKits.readyForTests(null);
+            }
+            h.assertTrue(read(server, "zz_never") == null, "nothing was made while not ready");
+        });
     }
 }

@@ -3356,3 +3356,55 @@ from the alerts.
 2. MAINTENANCE: the gold strip on every tab; stop a quiet test server: no email; ALERTS ON: an alert about a minute later.
 3. PAUSED: the confirm, the violet strip, an email "Server alerts paused by …"; RESUME ALERTS: "Server alerts are back
    on". Panel console `stop` then start: still paused.
+
+## 2026-11-29: the kits on BSP-Core 1.29.1, the game servers' side (SU-176; D870 to D874)
+
+**GameTests** (`./gradlew runGameTestServer`, BSP-Core 1.29.1's jar loaded in the dev run, `BspKits.VERSION` 4): 380/380, run twice on their own (a third run that overlapped another build is not counted). `WebKitsGameTests` now needs VERSION 4 and adds 3:
+1. A refused item named by its row (D872): an unknown item in the second slot answers `row` 1 and "Slot 2 (minecraft:no_such_item_here) was refused: …"; a sword of 5 answers row 0 with the sword's name as the server says it, not its id; the mod's own check (a count of 0 in the third slot) names row 2; an unknown icon and an icon with data that is not text answer row -1 and "The icon was refused: …"; nothing is saved; a saved list names no row. As VERSION 3 the same lists are refused whole, without a row, in the old words (D870).
+2. The next time: a gift not yet taken of a kit with a cooldown has `again` equal to BSP-Core's `nextMs`, 0; as VERSION 3 `nextMs` is left out and `again` is worked out here; a delete takes the player's record of the kit with it.
+3. The same-moment note (D874), with `KitEvent.Changed` posted as BSP-Core posts it: the panel's own change, a change here and one heard for another kit are no clash; one heard for the kit within the minute is listed in `kitClash` (`kit`, `name`, `at`, `mine` change, `gone` false) and moves `kitsAt`; heard again, still one; gone from the snapshot a minute later; heard more than a minute after a change, none; a lost delete is `mine` delete; as VERSION 3 no `kitClash`, and a change made then is not watched.
+
+The two tests whose wording changed (an unknown item, a count of 0) now check the VERSION 4 sentences.
+
+**Not checked (needs the network):** a real clash between two servers on MySQL (BSP-Core's warning "this server's save of kit … was not written", then `kitClash` on the losing server's snapshot); a change made on purpose elsewhere within the minute (it reads as a clash too, by design); the panel's side (SU-177).
+
+**On the network** (after installing mod 0.29.0 with BSP-Core 1.29.1):
+1. In the panel's KITS editor put an item from a mod one server lacks into a kit and save through that server: the slot is named in the refusal.
+2. With two servers, change one kit's name on both within a second (the panel on one, the in-game KITS tab on the other): the losing server logs the warning and the panel shows the gold line (SU-177).
+
+## 2026-11-29: the kits on BSP-Core 1.29.1, the panel's side (SU-177; D871 to D874, D878)
+
+**Headless:** JUnit 220/220. `KitsTest` +2: a stack refused in the second slot comes back with `row` 1 and "Slot 2 (Barrier) was refused: …", a refused icon with row -1 and "The icon was refused: …", a saved list with no row; a clash in a server's `kitClash` is written to the panel's log once by whoever made the change ("changed kit daily through BSP-Spawn, but it did not land: …"), drops the kits kept even right after the panel's own change, is listed in the grid and the kit's page for them and not for another Owner, moves the live `kitClashAt`, is not logged twice when the next snapshot repeats it; a lost delete's line ("…, so it was not deleted"); a clash through a server the panel did not send through is logged by "panel"; entries that are not a clash are left out; a newer change by the same person clears the note; ten minutes on it is gone. The D878 wording on both desks.
+
+**Browser pane, `--demo`** (a scratch jar built from the classes, so the 0.12.0 jar stays as released; DemoKits refuses a Barrier or Shatter Totem by its row, and a description starting "clash", or a delete of such a kit, is replaced by "another server" three seconds later): at 1400 px the editor with a Shatter Totem added: after the save the red "Not saved. Slot 4 (Shatter Totem) was refused: …" line, the slot outlined red (aria "not saved"), "Not saved" in the header and no new save; taking the stack out saves the list ("Saved"); PUT BACK AS SAVED restores the saved three stacks; a Shatter Totem dropped on the icon box: "The icon was refused: …" and the icon box outlined red, with no PUT BACK. A description "clash one": the gold line in the editor and then on the kit's page, the stale "Saved." gone, OK closes it; DELETE then SURE?: back on the grid the gold line "Kit daily was changed on another server at the same moment: your delete did not land, so it was not deleted." under the heading, the kit back in the grid, "Deleted." gone. A player's KITS: "Never again (once only)", "Again in 4 d 23 h · 4 Dec, 14:27". At 375 px the grid's gold line wraps with no sideways scroll.
+
+**Not checked:** the line in the panel's log in the page (JUnit checks it is written); a real clash between two game servers (needs the network: SU-176's notes).
+
+## 2026-11-29: audit and release, mod 0.29.0 and panel 0.13.0 (SU-178)
+
+An independent read of SU-176 and SU-177 found no crash: every `Answer.row` and `Record.nextMs` call is behind VERSION 4, the listener survives an older BSP-Core, the clash maps stay small. Fixed:
+1. A refused icon (or a change refused for a saved stack) replaced the kept refused list, which was then dropped by the next read or sent again as it was: the two are now kept apart (`st.bad`, `st.badOther`), each with its red line.
+2. A snapshot carrying a clash could reach the panel before the answer to the change, so the clash was logged by "panel" and nobody saw the note: the panel now notes who is sending before it asks, and forgets it if the change is refused.
+3. A clash left unclosed cleared every later "Deleted." or "Saved." for ten minutes: only a clash new since the last read clears it now.
+4. The panel's own next change of a kit, sent through another server within the minute, read as a clash on the first: a clash heard on one server for a kit whose newest panel change went through another is left out. `KitsTest` checks it.
+5. `docs/API.md` said -1 also comes back for a change refused for the kit's icon; only `kit_icon` gives -1.
+
+Left as it is: a change made on purpose in game on another server within the minute still reads as a clash (D874 accepts it; the note says what the kit is now). The GameTest for the next time checks `again` equals `nextMs` on a gift not yet taken, where the mod's own reckoning gives the same 0: a taken record needs a player in the server's list, which GameTests do not have.
+
+**Tests:** JUnit 220/220; GameTests 380/380, run twice against BSP-Core 1.29.1. Browser pane, `--demo` on the 0.13.0 jar at 1400 px: a Shatter Totem added and refused, then a Shatter Totem dropped on the icon: both red lines, the list kept (4 stacks, the slot red, "Not saved"), still there after DONE and EDIT; PUT BACK AS SAVED restores the three saved stacks and the icon's line stays.
+
+**Jars:** `build/libs/bsp-server-utilities-0.29.0.jar`, `staff-panel/build/libs/bsp-staff-panel-0.13.0.jar`.
+
+## 2026-11-29: the whole audit before mod 0.29.0 and panel 0.13.0 (SU-169, SU-181)
+
+The owner asked for every feature of the kits work and the server-alerts work in one release, audited. Three independent reads (the mod's shops, kits and snapshot; the panel's KITS and SHOPS; the panel's server alerts from df7639c and 6e3afec) found no crash and no permission gap. Built and fixed:
+
+**SU-169 (D832 a), the mod's address in the snapshot:** `addr` from Pterodactyl's `SERVER_IP` and `SERVER_PORT`, else the server's `server-ip` and port; left out for 0.0.0.0, ::, loopback or a host with a port in it; IPv6 in brackets. GameTest `the_snapshot_names_where_the_panel_can_reach_this_server`.
+
+**Mod fixes:** the clash watch keyed by BSP-Core's lower-case id; the mod's own row refusals in their own words; a test switch for "still reading" and a GameTest that every kit action but the pickers and records is refused then, with `kitsWait` in the snapshot; the next-time GameTest now uses a taken record (BSP-Core's ledger row moved to count 1), where BSP-Core says an hour on and the mod's own reckoning would say now, so it fails if VERSION 4 is not used.
+
+**Panel, KITS:** reads go through the server that took the last change for 15 s; `ownUntil` armed only for changes of a kit, and not for a server already heard to move; a page read older than its own last stamp is read again (three tries) instead of being built on; overlapping item saves counted, never sent twice; a refused change restores who made the previous one; failed reads kept only when no drop came between; clashes marked known on every read; an items save leaves a refused icon's mark. `KitsTest` reads the grid after the change, so the clash's own drop is what is checked, and checks the panel's own change heard on another server.
+
+**Panel, server alerts:** maintenance's end kept until the watch emails it (`takeEnded`); a NOT_BACK alert followed again after a restart; an open SLOW alert no longer blocks NOT_BACK; an unsent alert sent after a restart; one waiting when alerts go off is ended, so the server is checked again; `Smtp.send` one at a time; only a newer snapshot ends the "cannot hear" alert; past one-date windows removed. JUnit +6 (`AlertsTest` 3, `QuietTimesTest` 3).
+
+**Left as they are (noted):** an in-game edit on another server within a minute reads as a clash (D874); contents waiting out the 2.5 s pause are lost if the tab is closed then; the shops' changes other than the list do not wait for "ready" (they never promised to); in October the 01:00 to 01:59 hour happens twice and a window in it runs once; times outside the windows form show in the browser's own time zone; a window server name may not hold a space.

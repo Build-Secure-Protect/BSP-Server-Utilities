@@ -258,4 +258,23 @@ public class WebGameTests {
         }
         h.succeed();
     }
+
+    /** SU-169 (D832): the address the panel checks a quiet server's port at. */
+    @GameTest(template = SetupGameTests.EMPTY)
+    public void the_snapshot_names_where_the_panel_can_reach_this_server(GameTestHelper h) {
+        h.assertTrue(WebSnapshot.address("51.68.10.4", "25570", "", 25565).equals("51.68.10.4:25570"), "Pterodactyl's SERVER_IP and SERVER_PORT first");
+        h.assertTrue(WebSnapshot.address("0.0.0.0", "25570", "10.0.0.5", 25565).equals("10.0.0.5:25565"), "an any-address says where it listens: the server's own server-ip then");
+        h.assertTrue(WebSnapshot.address(null, null, "", 25565).isEmpty(), "no host at all: no address (the panel's ALERT_SERVERS fills the gap)");
+        h.assertTrue(WebSnapshot.address("0.0.0.0", "25570", "0.0.0.0", 25565).isEmpty(), "two any-addresses: none");
+        h.assertTrue(WebSnapshot.address("51.68.10.4", "port", "", 25565).equals("51.68.10.4:25565") && WebSnapshot.address("51.68.10.4", "70000", "", 0).isEmpty(), "no usable SERVER_PORT: the server's own port, else none");
+        h.assertTrue(WebSnapshot.address("127.0.0.1", "25565", "localhost", 25565).isEmpty() && WebSnapshot.address("::1", "25565", "", 0).isEmpty(), "loopback is only this machine: none (audit)");
+        h.assertTrue(WebSnapshot.address("1.2.3.4:25565", "25565", "", 0).isEmpty(), "a host with a port in it is no host (audit)");
+        h.assertTrue(WebSnapshot.address(" play.example.net ", "25565", "", 0).equals("play.example.net:25565"), "a host name, trimmed");
+        h.assertTrue(WebSnapshot.address("2001:db8::7", "25565", "", 0).equals("[2001:db8::7]:25565") && WebSnapshot.address("::", "25565", "", 0).isEmpty(), "IPv6 in brackets; :: is any-address");
+        h.assertTrue(WebSnapshot.address("bad host;rm", "25565", "", 0).isEmpty(), "anything else is left out");
+        JsonObject snap = WebSnapshot.build(h.getLevel().getServer(), "alpha", java.util.List.of(), System.currentTimeMillis());
+        String expect = WebSnapshot.address(System.getenv("SERVER_IP"), System.getenv("SERVER_PORT"), h.getLevel().getServer().getLocalIp(), h.getLevel().getServer().getPort());
+        h.assertTrue(expect.isEmpty() ? !snap.has("addr") : snap.get("addr").getAsString().equals(expect), "the snapshot carries it only when there is one: " + snap.get("addr"));
+        h.succeed();
+    }
 }

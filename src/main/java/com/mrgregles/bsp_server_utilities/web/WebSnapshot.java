@@ -36,6 +36,10 @@ public final class WebSnapshot {
         o.addProperty("at", nowMs);
         o.addProperty("mspt", round1(server.getAverageTickTime()));
         o.addProperty("max", server.getMaxPlayers());
+        String addr = address(System.getenv("SERVER_IP"), System.getenv("SERVER_PORT"), server.getLocalIp(), server.getPort());
+        if (!addr.isEmpty()) {
+            o.addProperty("addr", addr); // where the panel checks this server's port when it goes quiet (SU-169, D832)
+        }
         o.addProperty("graves", com.mrgregles.bsp_server_utilities.compat.InventorySync.graves() != null); // where the panel asks about graves (audit)
         o.addProperty("items", com.mrgregles.bsp_server_utilities.compat.InventorySync.items() != null); // where the panel reads items (SU-39)
         com.mrgregles.bsp_server_utilities.compat.BspTeleport.Api tp = com.mrgregles.bsp_server_utilities.compat.BspTeleport.api();
@@ -55,6 +59,40 @@ public final class WebSnapshot {
         }
         o.add("players", list);
         return o;
+    }
+
+    /**
+     * This server's address for the panel's port check (SU-169, D832): Pterodactyl's {@code SERVER_IP} and
+     * {@code SERVER_PORT} first, else the server's own {@code server-ip} and port; "" when neither names a host (blank or
+     * an any-address such as 0.0.0.0, which says where the server listens, not where it is reached, or a loopback address) with a
+     * port of 1 to 65535 ({@code SERVER_PORT} unset: the server's own port).
+     * An IPv6 host is put in brackets.
+     */
+    public static String address(@org.jetbrains.annotations.Nullable String envIp, @org.jetbrains.annotations.Nullable String envPort, @org.jetbrains.annotations.Nullable String ownIp, int ownPort) {
+        int port = -1;
+        try {
+            port = envPort == null ? -1 : Integer.parseInt(envPort.trim());
+        } catch (NumberFormatException e) {
+            port = -1;
+        }
+        String a = hostPort(envIp, port > 0 ? port : ownPort); // SERVER_PORT unset: the port the server listens on (audit)
+        return a.isEmpty() ? hostPort(ownIp, ownPort) : a;
+    }
+
+    private static String hostPort(@org.jetbrains.annotations.Nullable String ip, int port) {
+        String h = ip == null ? "" : ip.trim();
+        if (h.startsWith("[") && h.endsWith("]")) {
+            h = h.substring(1, h.length() - 1);
+        }
+        String low = h.toLowerCase(java.util.Locale.ROOT);
+        long colons = h.chars().filter(c -> c == ':').count();
+        if (h.isEmpty() || port < 1 || port > 65535 || colons == 1 // "host:port" in the host: not a host (audit)
+                || low.equals("0.0.0.0") || low.equals("::") || low.equals("0:0:0:0:0:0:0:0") // where it listens, not where it is reached
+                || low.equals("localhost") || low.startsWith("127.") || low.equals("::1") || low.equals("0:0:0:0:0:0:0:1") // only this machine (audit)
+                || !h.matches("[A-Za-z0-9.:\\-]{1,253}")) {
+            return "";
+        }
+        return (colons >= 2 ? "[" + h + "]" : h) + ":" + port;
     }
 
     /** One player's entry. */

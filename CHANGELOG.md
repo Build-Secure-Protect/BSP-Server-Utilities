@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-11-29
+
+Built against BSP-Core 1.29.1 (`BspKits` VERSION 4); BSP-Core 1.27.1 to 1.29.0 still answer the kits as before. The network protocol is still 14 and nothing changed on the client, so servers can take 0.29.0 one at a time, without a new modpack.
+
+### Added
+- The snapshot names where the staff panel can reach this server (SU-169): Pterodactyl's `SERVER_IP` and `SERVER_PORT`, else the server's own `server-ip` and port, so the panel's server alerts can tell a frozen server from a crashed one without an `ALERT_SERVERS` entry. Left out when the server only says 0.0.0.0.
+- The staff web panel's kits on BSP-Core 1.29.1 (SU-176): a refused item names its slot and item ("Slot 2 (Iron Sword) was refused: …", or "The icon was refused: …") and the answer carries the row; a player's kit records take BSP-Core's own "next time"; and a kit change the panel made that another server's change at the same moment replaced is listed in the snapshot (`kitClash`) for a minute, so the panel can say so.
+
+### Fixed
+- A kit change the panel sent with capital letters in the id was not matched to BSP-Core's (lower-case) id, so a change another server replaced at the same moment was not reported. The clash watch now uses the id BSP-Core answers with.
+- A stack the mod itself refuses (a count below 1, data that is not text) is now said in those words, not with BSP-Core's list of item rules.
+
 ## [0.28.0] - 2026-11-27
 
 The staff web panel's kits. Built against BSP-Core 1.27.2 (its network protocol 26: every server and player moves to BSP-Core 1.27.1 or later at once). The network protocol of this mod is still 14.

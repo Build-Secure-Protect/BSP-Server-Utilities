@@ -32,11 +32,13 @@ import java.util.function.LongSupplier;
  * an Action Log entry by "&lt;name&gt; (panel)" (D844).</li>
  * </ul>
  * Gated on {@code BspKits.VERSION} read at run time (D859): below 2 every kit action says so; 2 answers everything, every
- * server counting as ready with kits on and no {@code owed}; 3 adds {@code ready}, {@code kitsOn} and {@code owed}. The
- * records' "next time" is worked out here from the kit (BSP-Core's handoff, section 3). The snapshot's {@code kits} says this
- * server answers, {@code kitsOn} whether kits are switched on here (D863) and {@code kitsAt} moves on every
- * {@code KitEvent.Changed} here or heard, sending a snapshot at once (D845). Actions arrive on the server thread, as
- * BSP-Core requires.
+ * server counting as ready with kits on and no {@code owed}; 3 adds {@code ready}, {@code kitsOn} and {@code owed}; 4 (BSP-Core
+ * 1.29.1, SU-176, D870) adds the refused item's {@code row}, BSP-Core's own next time in the records and the same-moment note.
+ * Below 4 a refused item refuses the list without saying which, and the records' "next time" is worked out here from the kit
+ * (BSP-Core's handoff, section 3). The snapshot's {@code kits} says this server answers, {@code kitsOn} whether kits are
+ * switched on here (D863), {@code kitsAt} moves on every {@code KitEvent.Changed} here or heard, sending a snapshot at once
+ * (D845), and from VERSION 4 {@code kitClash} lists the panel's changes another server's change replaced (D874). Actions
+ * arrive on the server thread, as BSP-Core requires.
  */
 public final class WebKits {
     public static final String SINCE = "1.27.1";
@@ -54,6 +56,19 @@ public final class WebKits {
     private static Integer versionForTests;
     private static boolean kitsOn = true;
     private static long kitsOnReadAt; // 0: never read
+    /** D874: how long a kit the panel changed through this server is watched for another server's change, and a clash is kept in the snapshot. */
+    public static final long CLASH_MS = 60_000L;
+    private static final Object CLASH_LOCK = new Object();
+    /** Kits the panel changed through this server (VERSION 4): id to when, and whether it was a delete. */
+    private static final Map<String, Mine> MINE = new HashMap<>();
+    private static final List<Clash> CLASHES = new ArrayList<>();
+
+    private record Mine(long at, boolean deleting) {
+    }
+
+    /** A change by the panel that another server's change at the same moment replaced (D874). {@code gone}: the kit is deleted now. */
+    record Clash(String kit, String name, long at, boolean deleting, boolean gone) {
+    }
 
     private WebKits() {
     }
@@ -108,6 +123,61 @@ public final class WebKits {
         kitsAt = Math.max(clock.getAsLong(), kitsAt + 1); // always moves, so two changes in one millisecond are both seen
     }
 
+    /**
+     * BSP-Core's {@code KitEvent.Changed}. From VERSION 4 a change heard from another server within {@link #CLASH_MS} of one
+     * the panel made here to the same kit is a clash (D874): since 1.29.1 the first change to reach the database wins, the
+     * other server's call was already answered saved or deleted, and it then takes the network's copy, heard here. BSP-Core
+     * posts a heard change only when the stamp moved, so this server's own write coming back is never one. A change made
+     * elsewhere on purpose within the minute reads the same: the note says what the kit is now either way.
+     */
+    static void heard(String kit, String name, boolean deleted, boolean heard) {
+        if (heard && version() >= 4) {
+            long now = clock.getAsLong();
+            synchronized (CLASH_LOCK) {
+                prune(now);
+                Mine m = MINE.remove(kit);
+                if (m != null) {
+                    CLASHES.add(new Clash(kit, name == null ? "" : name, now, m.deleting(), deleted));
+                    BSPServerUtilities.LOGGER.info("The staff panel's {} of kit {} was replaced by another server's change at the same moment.", m.deleting() ? "delete" : "change", kit);
+                }
+            }
+        }
+        kitChanged();
+    }
+
+    /** The panel changed {@code kit} through this server and BSP-Core answered it done (VERSION 4: watched for a clash, D874). */
+    static void panelChanged(String kit, boolean deleting) {
+        if (version() < 4 || kit.isEmpty()) {
+            return;
+        }
+        long now = clock.getAsLong();
+        synchronized (CLASH_LOCK) {
+            prune(now);
+            MINE.put(kit, new Mine(now, deleting));
+        }
+    }
+
+    private static void prune(long now) {
+        MINE.values().removeIf(m -> now - m.at() > CLASH_MS || now < m.at());
+        CLASHES.removeIf(c -> now - c.at() > CLASH_MS || now < c.at());
+    }
+
+    /** The clashes of the last {@link #CLASH_MS}, oldest first. */
+    static List<Clash> clashes() {
+        synchronized (CLASH_LOCK) {
+            prune(clock.getAsLong());
+            return List.copyOf(CLASHES);
+        }
+    }
+
+    /** GameTests: forgets every watched change and clash. */
+    public static void forgetClashesForTests() {
+        synchronized (CLASH_LOCK) {
+            MINE.clear();
+            CLASHES.clear();
+        }
+    }
+
     /** When a kit last changed here or was heard of (0: not since start). */
     public static long kitsAt() {
         return kitsAt;
@@ -115,7 +185,18 @@ public final class WebKits {
 
     /** This server answers for every kit now (VERSION 3: {@code BspKits.ready}; VERSION 2: always, D859). */
     static boolean ready(MinecraftServer server) {
+        if (readyForTests != null) {
+            return available() && readyForTests;
+        }
         return available() && (version() < 3 || Live.ready(server));
+    }
+
+    @Nullable
+    private static Boolean readyForTests;
+
+    /** GameTests: as if BSP-Core had (true) or had not yet (false) read the network's kits; null as it is. */
+    public static void readyForTests(@Nullable Boolean r) {
+        readyForTests = r;
     }
 
     /** Kits are switched on here (VERSION 3: {@code Choices.kitsOn}, read at most every {@link #KITS_ON_MS}; VERSION 2: on, D859). */
@@ -151,6 +232,20 @@ public final class WebKits {
         if (on) {
             snapshot.addProperty("kitsOn", kitsOn(server));
             snapshot.addProperty("kitsAt", kitsAt);
+            List<Clash> clashes = version() >= 4 ? clashes() : List.of();
+            if (!clashes.isEmpty()) { // D874: the panel reads the kit again and shows the gold line
+                JsonArray list = new JsonArray();
+                for (Clash c : clashes) {
+                    JsonObject o = new JsonObject();
+                    o.addProperty("kit", c.kit());
+                    o.addProperty("name", c.name());
+                    o.addProperty("at", c.at());
+                    o.addProperty("mine", c.deleting() ? "delete" : "change");
+                    o.addProperty("gone", c.gone());
+                    list.add(o);
+                }
+                snapshot.add("kitClash", list);
+            }
         }
     }
 
@@ -271,6 +366,33 @@ public final class WebKits {
         return v.isJsonPrimitive() ? v.getAsString() : v.toString();
     }
 
+    /** What a refused item broke (D872). */
+    static final String ITEM_RULES = "an item this server does not know, more than a stack, data too long or too deep, an InventorySync placeholder, or a Shatter Totem or credit ticket inside another item.";
+
+    /**
+     * VERSION 4: a refused item named by its row (D872), from 0 in slot order, shown as slot {@code row + 1}; -1 the icon.
+     * {@code item} is the id sent or kept for that row ("" when not known).
+     */
+    static String refusedRow(int row, String item) {
+        return row < 0 ? "The icon was refused: " + ITEM_RULES : "Slot " + (row + 1) + " (" + itemName(item) + ") was refused: " + ITEM_RULES;
+    }
+
+    /** An item's name as this server says it, or its id when this server has no such item. */
+    static String itemName(String id) {
+        if (id.isEmpty()) {
+            return "an item";
+        }
+        net.minecraft.resources.ResourceLocation rl = net.minecraft.resources.ResourceLocation.tryParse(id);
+        if (rl == null || !net.minecraftforge.registries.ForgeRegistries.ITEMS.containsKey(rl)) {
+            return shortly(new com.google.gson.JsonPrimitive(id));
+        }
+        try {
+            return shortly(new com.google.gson.JsonPrimitive(new net.minecraft.world.item.ItemStack(net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(rl)).getHoverName().getString()));
+        } catch (RuntimeException e) {
+            return shortly(new com.google.gson.JsonPrimitive(id));
+        }
+    }
+
     /** BSP-Core's refusal keys as sentences for staff (D860). {@code max} is the item limit for {@code too_many_items}. */
     static String said(String key, int max, boolean oneItem) {
         return switch (key) {
@@ -329,7 +451,13 @@ public final class WebKits {
 
         static void listen() {
             net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(net.minecraftforge.eventbus.api.EventPriority.NORMAL, false,
-                    com.mrgregles.bsp_core.api.event.KitEvent.Changed.class, e -> kitChanged());
+                    com.mrgregles.bsp_core.api.event.KitEvent.Changed.class, e -> {
+                        try {
+                            heard(e.getKitId(), e.getKitName(), e.isDeleted(), e.isHeard());
+                        } catch (RuntimeException | LinkageError x) {
+                            kitChanged(); // kitsAt moves whatever happens (D845)
+                        }
+                    });
         }
 
         static boolean ready(MinecraftServer server) {
@@ -411,12 +539,16 @@ public final class WebKits {
             }
             long now = clock.getAsLong();
             JsonArray out = new JsonArray();
+            boolean own = version() >= 4;
             for (var r : rows == null ? List.<com.mrgregles.bsp_core.api.BspKits.Record>of() : rows) {
                 JsonObject o = GSON.toJsonTree(r).getAsJsonObject();
+                if (!own) {
+                    o.remove("nextMs"); // one next time for the panel: "again"
+                }
                 var d = byId.get(r.kit());
                 o.addProperty("here", d != null); // false: a kit deleted since, still resettable by its id (D866)
-                if (d != null && r.scope().isEmpty()) {
-                    o.addProperty("again", again(d.once(), d.cooldownSeconds(), r.count(), r.lastMs(), now));
+                if (d != null && r.scope().isEmpty()) { // as before VERSION 4: none for a kit gone or a first-login row
+                    o.addProperty("again", own ? r.nextMs() : again(d.once(), d.cooldownSeconds(), r.count(), r.lastMs(), now)); // D873
                 }
                 out.add(o);
             }
@@ -439,6 +571,8 @@ public final class WebKits {
             com.mrgregles.bsp_core.api.BspKits.Answer r;
             String kind, what;
             boolean oneItem = false;
+            boolean rows4 = version() >= 4; // a refused item is named by its row (D870, D872)
+            List<com.mrgregles.bsp_core.api.BspKits.ItemRow> sent = null;
             switch (action) {
                 case "kit_create" -> {
                     r = com.mrgregles.bsp_core.api.BspKits.create(server, kit, str(a, "name"), by);
@@ -459,8 +593,16 @@ public final class WebKits {
                     List<com.mrgregles.bsp_core.api.BspKits.ItemRow> rows = itemRows(a.get("items"));
                     oneItem = a.has("one") && a.get("one").isJsonPrimitive() && a.get("one").getAsJsonPrimitive().isBoolean() && a.get("one").getAsBoolean();
                     if (rows == null) {
+                        int bad = rows4 ? badRow(a.get("items")) : -1;
+                        if (bad >= 0) { // the mod's own check names the row as BSP-Core does
+                            JsonObject d = new JsonObject();
+                            d.addProperty("kit", kit);
+                            d.addProperty("row", bad);
+                            return no(id, "Slot " + (bad + 1) + " (" + itemName(rowItem(a.get("items"), bad)) + ") was refused: each stack needs an item id, a count of at least 1 and its data as text.", d);
+                        }
                         return no(id, said("bad_item", 0, oneItem));
                     }
+                    sent = rows;
                     r = com.mrgregles.bsp_core.api.BspKits.setItems(server, kit, rows, edited, by);
                     kind = LogEntry.KIT_EDIT;
                     what = "set the items of kit " + shortly(a.get("kit")) + " (" + rows.size() + (rows.size() == 1 ? " stack)" : " stacks)");
@@ -471,6 +613,12 @@ public final class WebKits {
                     }
                     JsonElement icon = a.get("icon");
                     if (!icon.isJsonNull() && !icon.isJsonObject() || icon.isJsonObject() && icon.getAsJsonObject().has("nbt") && !isText(icon.getAsJsonObject().get("nbt"))) {
+                        if (rows4) {
+                            JsonObject d = new JsonObject();
+                            d.addProperty("kit", kit);
+                            d.addProperty("row", -1);
+                            return no(id, "The icon was refused: an icon is an item id and its data as text.", d);
+                        }
                         return no(id, said("bad_item", 0, false));
                     }
                     com.mrgregles.bsp_core.api.BspKits.ItemRow row = null;
@@ -544,10 +692,22 @@ public final class WebKits {
                 if (action.equals("kit_reset") && r.key().equals("bad_value")) {
                     return no(id, "There is no such player.", d);
                 }
+                if (rows4 && r.key().equals("bad_item")) {
+                    int row = r.row(); // VERSION 4: from 0 in slot order, -1 the icon
+                    d.addProperty("row", row);
+                    return no(id, refusedRow(row, row < 0 ? "" : itemAt(server, sent, kit, row)), d);
+                }
                 int max = r.key().equals("too_many_items") ? choices(server).maxItems() : 0;
                 return no(id, said(r.key(), max, oneItem), d);
             }
             d.addProperty("owed", r.owed());
+            String made = r.kit() == null || r.kit().isEmpty() ? (action.equals("kit_copy") ? str(a, "newId") : kit).toLowerCase(java.util.Locale.ROOT) : r.kit();
+            switch (action) { // watched for another server's change at the same moment (D874), by the id BSP-Core keeps (audit: lower case)
+                case "kit_create", "kit_set", "kit_items", "kit_icon", "kit_enable", "kit_copy" -> panelChanged(made, false);
+                case "kit_delete" -> panelChanged(made, true);
+                default -> {
+                }
+            }
             log(server, by, kind, what);
             int n = r.owed();
             return yes(id, switch (r.key()) {
@@ -557,6 +717,37 @@ public final class WebKits {
                 case "reset" -> n == 1 ? "Reset: 1 record forgotten." : "Reset: " + n + " records forgotten.";
                 default -> "Saved.";
             }, d);
+        }
+
+        /** The item id of row {@code row}: of the list sent, else of the kit as it is here ("" when there is none). */
+        private static String itemAt(MinecraftServer server, @Nullable List<com.mrgregles.bsp_core.api.BspKits.ItemRow> sent, String kit, int row) {
+            if (sent != null) {
+                return row < sent.size() ? sent.get(row).item() : "";
+            }
+            var d = com.mrgregles.bsp_core.api.BspKits.detail(server, kit); // another change refused for an item the kit already holds
+            return d.isPresent() && row < d.get().items().size() ? d.get().items().get(row).item() : "";
+        }
+
+        /** The first entry {@link #itemRows} refuses, or -1 when the list itself is not one. */
+        private static int badRow(@Nullable JsonElement items) {
+            if (items == null || !items.isJsonArray()) {
+                return -1;
+            }
+            JsonArray list = items.getAsJsonArray();
+            for (int i = 0; i < list.size(); i++) {
+                JsonArray one = new JsonArray();
+                one.add(list.get(i));
+                if (itemRows(one) == null) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        /** The item id of entry {@code row} as sent ("" when it has none). */
+        private static String rowItem(@Nullable JsonElement items, int row) {
+            JsonElement e = items != null && items.isJsonArray() && row < items.getAsJsonArray().size() ? items.getAsJsonArray().get(row) : null;
+            return e != null && e.isJsonObject() ? str(e.getAsJsonObject(), "item") : "";
         }
 
         /** The panel's item rows as BSP-Core's, or null when one is not an item, a count and data. */
