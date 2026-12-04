@@ -59,6 +59,17 @@ public final class TutorialAdmin {
         return t;
     }
 
+    /** After a start area is saved: the admin's builder opens again on that tutorial (SU-182). */
+    static void reopen(ServerPlayer admin, String tutorial) {
+        if (!Perms.canEdit(admin)) {
+            return;
+        }
+        VIEWING.put(admin.getUUID(), tutorial);
+        CompoundTag t = openTag();
+        t.putString("tutorial", tutorial);
+        sender.accept(admin, new com.mrgregles.bsp_server_utilities.network.TutorialModePacket(t));
+    }
+
     public static void edit(ServerPlayer admin, TutorialEditPacket p) {
         if (!Perms.canEdit(admin)) {
             return;

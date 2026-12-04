@@ -7,6 +7,7 @@ import com.mrgregles.bsp_server_utilities.BSPServerUtilities;
 import com.mrgregles.bsp_server_utilities.network.ServerUtilsNetwork;
 import com.mrgregles.bsp_server_utilities.network.TutorialBlobPacket;
 import com.mrgregles.bsp_server_utilities.network.TutorialKeyPacket;
+import com.mrgregles.bsp_server_utilities.tutorial.Tutorial;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Camera;
 import net.minecraft.client.KeyMapping;
@@ -41,8 +42,8 @@ import java.util.Locale;
  * The admins' side of tutorials on the client (SU-142 to SU-144): the builder's view as the server last sent it (the
  * builder and the TUTORIAL tab read it), and path or area mode (owner decisions D731, D737, D742; look AY A): the strip
  * across the top with the mode's keys (G, Z and Delete by default, changeable in Controls, live only in a mode), the
- * yellow line with a mark at each point, the two points' spheres, the area's violet box, and the cards that finish a
- * path or save an area.
+ * yellow line with a mark at each point, the two points' spheres, the area's violet box, and the card that finishes a
+ * path. An area is saved by the server at the second corner (SU-182).
  */
 @Mod.EventBusSubscriber(modid = BSPServerUtilities.MODID, value = Dist.CLIENT)
 public final class ClientTutorialAdmin {
@@ -93,12 +94,20 @@ public final class ClientTutorialAdmin {
     public static void mode(CompoundTag state) {
         Minecraft mc = Minecraft.getInstance();
         if (state.getBoolean("openBuilder")) {
-            mc.setScreen(new TutorialBuilderScreen(null));
+            builderPending = state.getString("tutorial");
+            if (mc.screen == null) { // an open chat box keeps its words: the builder waits for it (audit of SU-182)
+                openPendingBuilder(mc);
+            }
             return;
         }
         boolean wasAsked = mode != null && mode.getBoolean("asked");
-        boolean hadBoth = mode != null && mode.contains("c1") && mode.contains("c2");
+        boolean hadC2 = mode != null && mode.contains("c2");
         mode = state.isEmpty() ? null : state;
+        if (mode != null && "AREA".equals(mode.getString("kind")) && mode.contains("c2") && !hadC2) {
+            // a server from before 0.29.1 marks corner 2 and waits for SAVE AREA, which this client sends at once,
+            // since it has no card for it (audit of SU-182)
+            key(TutorialKeyPacket.Action.SAVE_AREA);
+        }
         if (mode == null) {
             if (mc.screen instanceof TutorialModeScreen) {
                 mc.setScreen(null);
@@ -108,14 +117,15 @@ public final class ClientTutorialAdmin {
         if (mc.screen instanceof TutorialBuilderScreen || mc.screen instanceof TutorialEditorScreen) {
             mc.setScreen(null); // path and area mode happen in the world
         }
-        boolean asked = mode.getBoolean("asked"), both = mode.contains("c1") && mode.contains("c2");
-        if (asked && !wasAsked || both && !hadBoth) {
+        // only a path asks on a card; the second corner of an area saves it on the server, with no card (SU-182)
+        boolean asked = mode.getBoolean("asked");
+        if (asked && !wasAsked) {
             cardPending = true; // opened when no other screen is up (an open chat box keeps its words)
             if (mc.screen == null) {
                 cardPending = false;
                 mc.setScreen(new TutorialModeScreen());
             }
-        } else if (!asked && !both) {
+        } else if (!asked) {
             cardPending = false;
             if (mc.screen instanceof TutorialModeScreen) {
                 mc.setScreen(null);
@@ -181,9 +191,32 @@ public final class ClientTutorialAdmin {
             cardPending = false;
             mc.setScreen(new TutorialModeScreen());
         }
+        if (builderPending != null && mc.player != null && mc.screen == null) {
+            openPendingBuilder(mc);
+        }
+    }
+
+    private static void openPendingBuilder(Minecraft mc) {
+        String id = builderPending;
+        builderPending = null;
+        mc.setScreen(new TutorialBuilderScreen(null, id == null ? "" : id));
     }
 
     private static boolean cardPending;
+    /** The tutorial the builder opens on once no other screen is up, or null for none. */
+    @Nullable
+    private static String builderPending;
+
+    /**
+     * The box the server would save between two corner blocks: from the lower corner, at most
+     * {@value Tutorial#MAX_AREA_SIDE} blocks a side (as {@code Tutorial.Area}), as {min, max}.
+     */
+    static BlockPos[] areaBox(BlockPos a, BlockPos b) {
+        int ax = Math.min(a.getX(), b.getX()), ay = Math.min(a.getY(), b.getY()), az = Math.min(a.getZ(), b.getZ());
+        int s = Tutorial.MAX_AREA_SIDE - 1;
+        return new BlockPos[]{new BlockPos(ax, ay, az), new BlockPos(Math.min(Math.max(a.getX(), b.getX()), ax + s),
+                Math.min(Math.max(a.getY(), b.getY()), ay + s), Math.min(Math.max(a.getZ(), b.getZ()), az + s))};
+    }
     /** The foot of the boss bars drawn this frame, so the strip sits under them rather than over them (audit of SU-146). */
     private static int bossBottom;
 
@@ -229,15 +262,19 @@ public final class ClientTutorialAdmin {
         } else {
             title = Tr.t("tutorial.mode.area");
             left = mode.getString("tutorial");
-            boolean c1 = mode.contains("c1"), c2 = mode.contains("c2");
-            right = Tr.t("tutorial.mode.corners", c1 ? "✓" : "·", c2 ? "✓" : "·");
-            if (c1 && c2) {
-                BlockPos a = BlockPos.of(mode.getLong("c1")), b = BlockPos.of(mode.getLong("c2"));
-                right += " · " + (Math.abs(a.getX() - b.getX()) + 1) + " × " + (Math.abs(a.getY() - b.getY()) + 1) + " × " + (Math.abs(a.getZ() - b.getZ()) + 1);
+            // corner 1 counts only in its own world: G in another world starts corner 1 there (audit of SU-182)
+            boolean c1 = mode.contains("c1") && mode.getString("dimension").equals(mc.player.level().dimension().location().toString());
+            right = Tr.t("tutorial.mode.corners", c1 ? "✓" : "·", "·");
+            if (c1) {
+                // the box so far, from corner 1 to where the admin stands: what G would save
+                BlockPos[] box = areaBox(BlockPos.of(mode.getLong("c1")), mc.player.blockPosition());
+                right += " · " + (box[1].getX() - box[0].getX() + 1) + " × " + (box[1].getY() - box[0].getY() + 1) + " × " + (box[1].getZ() - box[0].getZ() + 1);
             }
             dot = Ui.VIOLET;
-            keys.add(new String[]{KEY_GO.getTranslatedKeyMessage().getString(), Tr.t("tutorial.mode.corner")});
-            keys.add(new String[]{KEY_UNDO.getTranslatedKeyMessage().getString(), Tr.t("tutorial.mode.undo")});
+            keys.add(new String[]{KEY_GO.getTranslatedKeyMessage().getString(), Tr.t(c1 ? "tutorial.mode.corner2" : "tutorial.mode.corner1")});
+            if (c1) {
+                keys.add(new String[]{KEY_UNDO.getTranslatedKeyMessage().getString(), Tr.t("tutorial.mode.undo")});
+            }
         }
         keys.add(new String[]{KEY_CANCEL.getTranslatedKeyMessage().getString(), Tr.t("tutorial.mode.cancel")});
         g.fill(x + 7, y + 7, x + 11, y + 11, dot);
@@ -286,8 +323,8 @@ public final class ClientTutorialAdmin {
             }
         } else if (mode.contains("c1")) {
             BlockPos a = BlockPos.of(mode.getLong("c1"));
-            BlockPos b = mode.contains("c2") ? BlockPos.of(mode.getLong("c2")) : mc.player != null ? mc.player.blockPosition() : a;
-            box(m, buffers.getBuffer(RenderType.textBackgroundSeeThrough()), a, b, cam);
+            BlockPos[] b = areaBox(a, mode.contains("c2") ? BlockPos.of(mode.getLong("c2")) : mc.player != null ? mc.player.blockPosition() : a);
+            box(m, buffers.getBuffer(RenderType.textBackgroundSeeThrough()), b[0], b[1], cam);
         }
     }
 
@@ -341,5 +378,7 @@ public final class ClientTutorialAdmin {
     public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         view = null;
         mode = null;
+        builderPending = null;
+        cardPending = false;
     }
 }

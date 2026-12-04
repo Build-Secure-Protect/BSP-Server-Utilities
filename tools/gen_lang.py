@@ -1232,6 +1232,9 @@ TUTORIAL_MSG = {
     "too_big": "That tutorial is too large to save: make some popups shorter or remove some points.",
     "save_conflict": "%s changed this tutorial while you had it open, so your last change was not saved. The builder now shows their version.",
     "path_lost": "The path was not saved: its link is gone from the draft.",
+    "area_saved": "Start area of %s saved: %s \u00d7 %s \u00d7 %s blocks on %s, %s. PUBLISH to use it.",
+    "area_lost": "The start area was not saved: the tutorial was deleted or could not be changed. Try SET AREA again.",
+    "area_same_block": "That is corner 1. Walk to the opposite corner of the area, then press the key again.",
 }
 KEYS.update({"message.bsp_server_utilities.tutorial." + k: v for k, v in TUTORIAL_MSG.items()})
 KEYS["message.bsp_server_utilities.setup.feature.tutorial"] = "Tutorials"
@@ -1376,15 +1379,12 @@ TUTORIAL_ADMIN = {
     "mode.cancel": "Cancel",
     "mode.area": "Start area",
     "mode.corners": "corner 1 %s \u00b7 corner 2 %s",
-    "mode.corner": "Set a corner here",
+    "mode.corner1": "Set corner 1 here",
+    "mode.corner2": "Set corner 2 here and save",
     "mode.reached": "You reached %s",
     "mode.path_counts": "The path: %s points, %s blocks, from %s.",
     "mode.finish": "Finish path",
     "mode.keep": "Keep walking",
-    "mode.both_set": "Both corners set",
-    "mode.area_hint": "SAVE AREA makes this the start area of %s. RESET clears the corners.",
-    "mode.save_area": "Save area",
-    "mode.reset": "Reset",
     # the TUTORIAL tab
     "tab.none": "No tutorials yet. OPEN BUILDER to make the first.",
     "tab.open": "Open builder",

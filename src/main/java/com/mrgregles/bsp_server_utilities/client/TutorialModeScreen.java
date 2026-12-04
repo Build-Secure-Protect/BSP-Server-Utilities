@@ -16,9 +16,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * The cards of path and area mode (SU-144; look AY A): inside the next point's sphere, "You reached ..." with FINISH
- * PATH, KEEP WALKING and UNDO LAST (Escape keeps walking; the edge of the screen glows); in area mode with both corners
- * set, SAVE AREA and RESET (Escape just closes it).
+ * The card of path mode (SU-144; look AY A): inside the next point's sphere, "You reached ..." with FINISH PATH, KEEP
+ * WALKING and UNDO LAST (Escape keeps walking; the edge of the screen glows). Area mode has no card: the second corner
+ * saves the area on the server (SU-182).
  */
 public class TutorialModeScreen extends Screen {
     private static final int W = 230, KEY_H = 16;
@@ -50,12 +50,10 @@ public class TutorialModeScreen extends Screen {
 
     @Override
     public void renderBackground(GuiGraphics g) {
-        if (path()) {
-            // the sphere's edge: a glow round the screen
-            for (int i = 0; i < 12; i++) {
-                int a = (int) (90 * (1 - i / 12f)) << 24;
-                Ui.frame(g, i, i, width - 2 * i, height - 2 * i, a | 0x96E1FF);
-            }
+        // the sphere's edge: a glow round the screen
+        for (int i = 0; i < 12; i++) {
+            int a = (int) (90 * (1 - i / 12f)) << 24;
+            Ui.frame(g, i, i, width - 2 * i, height - 2 * i, a | 0x96E1FF);
         }
     }
 
@@ -64,46 +62,32 @@ public class TutorialModeScreen extends Screen {
         renderBackground(g);
         hits.clear();
         CompoundTag m = ClientTutorialAdmin.modeState();
-        if (m == null) {
-            onClose();
+        if (m == null || !path()) {
+            minecraft.setScreen(null);
             return;
         }
         int h = 82, x = (width - W) / 2, y = (height - h) / 2;
         g.fill(x, y, x + W, y + h, Ui.PANEL);
-        Ui.frame(g, x, y, W, h, path() ? Ui.GOLD : Ui.VIOLET);
-        String title, sub;
-        if (path()) {
-            List<BlockPos> s = new ArrayList<>();
-            for (Tag t : m.getList("samples", Tag.TAG_LONG)) {
-                s.add(BlockPos.of(((LongTag) t).getAsLong()));
-            }
-            title = Tr.t("tutorial.mode.reached", m.getString("toTitle"));
-            sub = Tr.t("tutorial.mode.path_counts", s.size(), ClientTutorialAdmin.blocks(s), m.getString("fromTitle"));
-        } else {
-            title = Tr.t("tutorial.mode.both_set");
-            sub = Tr.t("tutorial.mode.area_hint", m.getString("tutorial"));
+        Ui.frame(g, x, y, W, h, Ui.GOLD);
+        List<BlockPos> s = new ArrayList<>();
+        for (Tag t : m.getList("samples", Tag.TAG_LONG)) {
+            s.add(BlockPos.of(((LongTag) t).getAsLong()));
         }
-        Ui.text(g, font, Component.literal(Ui.fitBold(font, title.toUpperCase(Locale.ROOT), W - 20, 0.9f)).withStyle(ChatFormatting.BOLD), x + 10, y + 10, path() ? Ui.GOLD : Ui.VIOLET, 0.9f);
+        String title = Tr.t("tutorial.mode.reached", m.getString("toTitle"));
+        String sub = Tr.t("tutorial.mode.path_counts", s.size(), ClientTutorialAdmin.blocks(s), m.getString("fromTitle"));
+        Ui.text(g, font, Component.literal(Ui.fitBold(font, title.toUpperCase(Locale.ROOT), W - 20, 0.9f)).withStyle(ChatFormatting.BOLD), x + 10, y + 10, Ui.GOLD, 0.9f);
         int ty = y + 24;
         for (String line : Ui.wrap(font, sub, W - 20, 0.7f)) {
             Ui.text(g, font, line, x + 10, ty, Ui.MUTED, 0.7f);
             ty += 8;
         }
         int ky = y + h - 10 - KEY_H, kx = x + 10;
-        if (path()) {
-            kx += key(g, kx, ky, Tr.t("tutorial.mode.finish"), 0xFFD23A, mx, my, () -> ClientTutorialAdmin.key(TutorialKeyPacket.Action.FINISH)) + 4;
-            kx += key(g, kx, ky, Tr.t("tutorial.mode.keep"), 0x2A2F3A, mx, my, this::onClose) + 4;
-            key(g, kx, ky, Tr.t("tutorial.mode.undo"), 0x2A2F3A, mx, my, () -> {
-                ClientTutorialAdmin.key(TutorialKeyPacket.Action.UNDO);
-                onClose();
-            });
-        } else {
-            kx += key(g, kx, ky, Tr.t("tutorial.mode.save_area"), 0xB58CFF, mx, my, () -> ClientTutorialAdmin.key(TutorialKeyPacket.Action.SAVE_AREA)) + 4;
-            key(g, kx, ky, Tr.t("tutorial.mode.reset"), 0x2A2F3A, mx, my, () -> {
-                ClientTutorialAdmin.key(TutorialKeyPacket.Action.RESET_AREA);
-                minecraft.setScreen(null);
-            });
-        }
+        kx += key(g, kx, ky, Tr.t("tutorial.mode.finish"), 0xFFD23A, mx, my, () -> ClientTutorialAdmin.key(TutorialKeyPacket.Action.FINISH)) + 4;
+        kx += key(g, kx, ky, Tr.t("tutorial.mode.keep"), 0x2A2F3A, mx, my, this::onClose) + 4;
+        key(g, kx, ky, Tr.t("tutorial.mode.undo"), 0x2A2F3A, mx, my, () -> {
+            ClientTutorialAdmin.key(TutorialKeyPacket.Action.UNDO);
+            onClose();
+        });
     }
 
     private int key(GuiGraphics g, int x, int y, String label, int colour, int mx, int my, Runnable action) {

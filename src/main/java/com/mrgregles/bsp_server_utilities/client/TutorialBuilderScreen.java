@@ -70,9 +70,27 @@ public class TutorialBuilderScreen extends Screen {
     private MultiLineEditBox offerBox;
 
     public TutorialBuilderScreen(@Nullable Screen parent) {
+        this(parent, "");
+    }
+
+    /** The builder open on one tutorial (back from area mode, SU-182); an empty id opens the first. */
+    public TutorialBuilderScreen(@Nullable Screen parent, String tutorial) {
         super(Component.literal(Tr.t("tutorial.builder")));
         this.parent = parent;
+        this.selected = tutorial;
+        if (!tutorial.isEmpty()) {
+            // back from area mode: the views held now were built before the area was saved, so only one sent after
+            // this screen's OPEN is read (a save from an older copy would clear the area), and the settings drawer,
+            // where the start area shows, opens with it (audit of SU-182)
+            staleUpTo = ClientTutorialAdmin.viewVersion();
+            openOnSettings = tutorial;
+        }
     }
+
+    /** Views up to this version are not read (-1: any view is read). */
+    private int staleUpTo = -1;
+    /** The tutorial whose settings drawer opens with the first view of it, or empty. */
+    private String openOnSettings = "";
 
     @Override
     protected void init() {
@@ -91,7 +109,7 @@ public class TutorialBuilderScreen extends Screen {
 
     private void readView() {
         CompoundTag v = ClientTutorialAdmin.view();
-        if (v == null || ClientTutorialAdmin.viewVersion() == seenView) {
+        if (v == null || ClientTutorialAdmin.viewVersion() == seenView || ClientTutorialAdmin.viewVersion() <= staleUpTo) {
             return;
         }
         String sel = v.getString("selected");
@@ -130,7 +148,8 @@ public class TutorialBuilderScreen extends Screen {
         }
         if (other || was == null || draft == null) {
             pickedPoint = linkFrom = linkTo = -1;
-            settings = false;
+            settings = draft != null && draft.id().equals(openOnSettings);
+            openOnSettings = "";
             widgets();
         } else {
             if (pickedPoint >= 0 && draft.point(pickedPoint) == null) {

@@ -3408,3 +3408,52 @@ The owner asked for every feature of the kits work and the server-alerts work in
 **Panel, server alerts:** maintenance's end kept until the watch emails it (`takeEnded`); a NOT_BACK alert followed again after a restart; an open SLOW alert no longer blocks NOT_BACK; an unsent alert sent after a restart; one waiting when alerts go off is ended, so the server is checked again; `Smtp.send` one at a time; only a newer snapshot ends the "cannot hear" alert; past one-date windows removed. JUnit +6 (`AlertsTest` 3, `QuietTimesTest` 3).
 
 **Left as they are (noted):** an in-game edit on another server within a minute reads as a clash (D874); contents waiting out the 2.5 s pause are lost if the tab is closed then; the shops' changes other than the list do not wait for "ready" (they never promised to); in October the 01:00 to 01:59 hour happens twice and a window in it runs once; times outside the windows form show in the browser's own time zone; a window server name may not hold a space.
+
+## 2026-12-01: a tutorial's start area saves on the second corner (SU-182)
+
+**The bug (owner's report):** with "Start: Area", SET AREA let the admin set two corners, then the strip stayed on screen and nothing confirmed. The area was never saved, so PUBLISH kept reporting it as missing and the tutorial never started.
+
+**Cause:** in area mode the second corner only marked corner 2. Saving waited for the SAVE AREA key on a card that the client was supposed to open once both corners were set. Nothing on the server ended the mode or saved anything without that key. When the card did not come up, or was closed with Escape, the strip offered only G, Z and Delete, and G started corner 1 again, so the area could never be saved. A save that did happen sent no confirmation. The server side (packets, permissions, the draft's `area` and the publish check, which read the same field) worked. Which of the two ways the card failed for the owner was not seen: no client run.
+
+**Fix:** `tutorial/PathRecorder`: G at the second corner saves the box to the draft at once, ends area mode (the strip goes), says "Start area of … saved: W × H × D blocks on <server>, <world>. PUBLISH to use it." in chat, and (`TutorialAdmin.reopen`) opens the builder again on that tutorial, as the confirmed mock-up `tools/preview/tutorial_refined.html` had it. G in another world starts corner 1 there. The SAVE AREA and RESET keys keep their numbers on the wire, and the server ignores them. Client: no area card (`TutorialModeScreen` is the path card only). The strip says "Set corner 1 here", then "Set corner 2 here and save" with the box's size from corner 1 to where the admin stands. Z shows only once corner 1 is set. Lang lines from `tools/gen_lang.py` (5 taken out, 5 added). Network protocol still 14.
+
+**Headless:** `TutorialAdminGameTests.area_mode_sets_a_start_area` (corner 1, Z, an old SAVE AREA key doing nothing, the second corner saving the box on this server and world, area mode ended with an empty state, the builder told to open on that tutorial, the Action Log line) and `two_corners_make_an_area_that_publishes_and_offers_the_tutorial` (SET AREA from the builder's packet, NO_AREA before and gone after the second corner, PUBLISH taking the area, no offer outside, an offer on walking in). GameTests 383/383, three runs.
+
+**Jar:** `build/libs/bsp-server-utilities-0.29.1.jar` (D894: 0.29.1). Server and client both need it: the server saves on the second corner, and the client drops the card and changes the strip's words.
+
+**Audit (independent read, 2026-12-04):** 9 findings, each checked against the code. Fixed:
+1. The builder opened on the tutorial but with its settings drawer shut, so the area did not show: it opens on the settings drawer when it comes back from area mode.
+2. With the shared table, the server's fresh view is sent after the database read, so openBuilder arrived first. The new builder then read the view it already held, built before the save, with no area, and its next save would have cleared the area. It now reads only views that arrive after it opened.
+3. A 0.29.1 client on a 0.29.0 server could never save (the old server waits for SAVE AREA, and the card is gone): the client sends SAVE AREA itself when an old server marks corner 2.
+4. A double press or a held G saved a one-block box over a good area: G on corner 1's own block saves nothing and says so (new lang line `tutorial.area_same_block`).
+5. The strip in another world still said "corner 2", with a size measured across worlds, and the size and box ignored the 256 limit: the strip shows corner 1 wording outside corner 1's world, and the size and box are cut as the server cuts them.
+6. openBuilder replaced any open screen, a chat box with its words included: the builder waits until no screen is up.
+7. The GameTests' "old SAVE AREA does nothing" ran with no corner set, which proved nothing: it now runs with corner 1 set, along with RESET (which used to clear it). Added to `area_mode_sets_a_start_area`: the same block twice, the same area again (confirmed, no second log line), the 256 cut, and the tutorial deleted between the corners.
+8. The doc's lang count, the builder step and a Javadoc line; an UNDO branch that could no longer run, taken out.
+
+After the fixes: GameTests 383/383 on runs 1, 3 and 4. Run 2 had 6 failures, all in `WebRegionsGameTests$Live`, which this change does not touch. They started at the moment another session changed a file in this checkout, and they did not come back. The jar `build/libs/bsp-server-utilities-0.29.1.jar` was built from the commit plus only this task's files.
+
+Left as it is: a 0.29.0 client on a 0.29.1 server shows the two new chat lines as raw keys, and its builder opens on the first tutorial (no one is stuck; the release note says to update together). A fallback text in code would put a second copy of the English outside `tools/gen_lang.py`.
+
+**In game (untested in a client: the strip, the chat line and the builder opening again need the owner's run):**
+1. Open the tutorial builder, pick a tutorial, Settings, Starts: Area, then SET AREA. The builder closes; the strip reads START AREA, "corner 1 · · corner 2 ·", and "G Set corner 1 here".
+2. Stand at one corner and press G. The strip shows corner 1 ✓, "G Set corner 2 here and save", "Z Undo last", and the size from corner 1 to where you stand, changing as you walk. The violet box shows.
+3. Walk to the opposite corner and press G. The strip goes at once, chat says "Start area of <name> saved: W × H × D blocks on <server>, <world>. PUBLISH to use it." (violet), and the builder opens on the same tutorial with its settings drawer open, showing Start area "<server> · W×H×D" in white.
+4. PUBLISH: the area is not listed as missing (no SURE? for it). On the TUTORIAL tab the row has no missing parts for the area.
+5. With another account (or after finishing the setup offer), walk into the box: the offer card appears (YES / LATER / NO THANKS).
+6. SET AREA again, G once, then Delete: "Cancelled. Nothing was saved.", and the old area stays.
+7. SET AREA, G once, then go through a portal to another world and press G: corner 1 starts again there (the strip shows corner 1 ✓ and corner 2 ·).
+8. SET AREA, then press G twice without moving (or hold G): "That is corner 1. Walk to the opposite corner…", the strip stays, nothing saved.
+9. SET AREA, G at one corner, walk more than 256 blocks along one side: the strip's size and the violet box stop at 256 that way; G saves 256 that way, as chat says.
+10. Press G at the second corner and open chat (T) at once: the builder waits until chat is closed, and what you typed stays.
+11. SET AREA, G at one corner, then go to another world without pressing G: the strip says "Set corner 1 here" there, with no size.
+
+## 2026-12-04: no RULES boxes on the TUTORIAL tab (SU-183)
+
+Cause: the staff screen builds each tab's text boxes when it changes tab, and TUTORIAL was missing from that list, so it went on to the RULES boxes, which were drawn over the tutorials list and saved to the rules when typed in. Now TUTORIAL adds no boxes, like SERVERS and LAG, and the rules boxes are built only on RULES (audit: any tab left off the list fell through the same way). A client screen: no GameTest can see it, so it is untested until the run below.
+
+**In game (untested in a client):**
+1. Open `/su`, go to RULES and pick the popup text, then go to TUTORIAL: no heading, intro or leave message box shows; the tutorials list reads clearly.
+2. Back on RULES, pick a rule, then TUTORIAL again: no title or text box shows.
+3. On TUTORIAL, click where the boxes used to be and type: nothing is typed, and RULES afterwards shows the rules unchanged.
+4. In the setup guide, the Tutorials page shows no rules boxes either.

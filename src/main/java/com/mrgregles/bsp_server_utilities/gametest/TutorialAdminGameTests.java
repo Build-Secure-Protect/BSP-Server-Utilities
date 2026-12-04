@@ -7,6 +7,7 @@ import com.mrgregles.bsp_server_utilities.network.TutorialBlobPacket;
 import com.mrgregles.bsp_server_utilities.network.TutorialEditPacket;
 import com.mrgregles.bsp_server_utilities.network.TutorialKeyPacket;
 import com.mrgregles.bsp_server_utilities.network.TutorialModePacket;
+import com.mrgregles.bsp_server_utilities.network.TutorialOfferPacket;
 import com.mrgregles.bsp_server_utilities.storage.Storage;
 import com.mrgregles.bsp_server_utilities.tutorial.PathRecorder;
 import com.mrgregles.bsp_server_utilities.tutorial.Tutorial;
@@ -37,8 +38,8 @@ import java.util.List;
  * The tutorial builder's server side (SU-142 to SU-144; owner decisions D719, D728, D731, D734, D735, D737, D742): who
  * may use it, the view, a saved draft merged with what only the server sets (places, paths, the area), SET TO HERE,
  * publishing and deleting with their Action Log lines, the builder's data in pieces, path mode (a point every 3 blocks,
- * UNDO, the finish question in the sphere, KEEP WALKING, FINISH PATH) and area mode (corners, SAVE AREA). The screens
- * need a client.
+ * UNDO, the finish question in the sphere, KEEP WALKING, FINISH PATH) and area mode (corner 1, then corner 2 saving
+ * the area, publish taking it and walking in offering it: SU-182). The screens need a client.
  */
 @GameTestHolder(BSPServerUtilities.MODID)
 @PrefixGameTestTemplate(false)
@@ -61,6 +62,17 @@ public class TutorialAdminGameTests {
         for (ServerPlayer p : ops) {
             server.getPlayerList().getOps().remove(p.getGameProfile());
         }
+    }
+
+    /** How many times the admin's builder was told to open on this tutorial. */
+    private static int opens(List<Object> sent, String id) {
+        int n = 0;
+        for (Object o : sent) {
+            if (o instanceof TutorialModePacket m && m.state().getBoolean("openBuilder") && m.state().getString("tutorial").equals(id)) {
+                n++;
+            }
+        }
+        return n;
     }
 
     private static List<String> tutorialLines(MinecraftServer server, String text) {
@@ -260,31 +272,114 @@ public class TutorialAdminGameTests {
     @GameTest(template = EMPTY)
     public void area_mode_sets_a_start_area(GameTestHelper h) {
         MinecraftServer server = h.getLevel().getServer();
-        List<Object> sent = new ArrayList<>();
+        List<Object> sent = new ArrayList<>(), adminSent = new ArrayList<>();
         ServerPlayer admin = admin(h);
         try {
             reset(server, List.of());
             PathRecorder.useSenderForTests((p, o) -> sent.add(o));
-            TutorialAdmin.useSenderForTests((p, o) -> {
-            });
-            String id = TutorialService.create(server, admin, "", "Mining 101").tutorial().id();
+            TutorialAdmin.useSenderForTests((p, o) -> adminSent.add(o));
+            String name = "Mining " + java.util.UUID.randomUUID().toString().substring(0, 8); // the Action Log outlives a run
+            String id = TutorialService.create(server, admin, "", name).tutorial().id();
             h.assertTrue(PathRecorder.beginArea(admin, id), "SET AREA");
+            admin.setPos(10.5, 60, 10.5);
+            PathRecorder.key(admin, TutorialKeyPacket.Action.GO);
+            CompoundTag st = ((TutorialModePacket) sent.get(sent.size() - 1)).state();
+            h.assertTrue(st.contains("c1") && !st.contains("c2") && PathRecorder.inModeForTests(admin), "G sets corner 1 where the admin stands (D737)");
+            PathRecorder.key(admin, TutorialKeyPacket.Action.UNDO);
+            h.assertTrue(!((TutorialModePacket) sent.get(sent.size() - 1)).state().contains("c1") && PathRecorder.inModeForTests(admin), "Z takes corner 1 off");
+            PathRecorder.key(admin, TutorialKeyPacket.Action.GO);
+            PathRecorder.key(admin, TutorialKeyPacket.Action.SAVE_AREA);
+            PathRecorder.key(admin, TutorialKeyPacket.Action.RESET_AREA);
+            h.assertTrue(PathRecorder.inModeForTests(admin) && ((TutorialModePacket) sent.get(sent.size() - 1)).state().contains("c1")
+                            && !TutorialService.get(server, TutorialStage.DRAFT, id).orElseThrow().area().isSet(),
+                    "an old client's SAVE AREA and RESET keys change nothing: corner 1 stays, nothing is saved");
+            PathRecorder.key(admin, TutorialKeyPacket.Action.GO);
+            h.assertTrue(PathRecorder.inModeForTests(admin) && !TutorialService.get(server, TutorialStage.DRAFT, id).orElseThrow().area().isSet(),
+                    "G again on corner 1's own block (a double press, a held key) saves nothing and stays in area mode");
+            admin.setPos(-2.5, 66, 20.5);
+            PathRecorder.key(admin, TutorialKeyPacket.Action.GO);
+            String d = admin.level().dimension().location().toString();
+            Tutorial.Area a = TutorialService.get(server, TutorialStage.DRAFT, id).orElseThrow().area();
+            h.assertTrue(a.equals(new Tutorial.Area(Storage.currentServerId(), d, -3, 60, 10, 10, 66, 20)),
+                    "the second corner saves the box between the corners, on this server and world (SU-182): " + a);
+            h.assertTrue(!PathRecorder.inModeForTests(admin) && ((TutorialModePacket) sent.get(sent.size() - 1)).state().isEmpty(),
+                    "the second corner ends area mode: the strip goes (an empty state)");
+            h.assertTrue(opens(adminSent, id) == 1, "the builder is told to open again on that tutorial: " + adminSent);
+            h.assertTrue(tutorialLines(server, "set the start area of the tutorial " + name).size() == 1, "logged (D735)");
+            // the same area again: confirmed and back to the builder, not logged twice
+            PathRecorder.beginArea(admin, id);
             admin.setPos(10.5, 60, 10.5);
             PathRecorder.key(admin, TutorialKeyPacket.Action.GO);
             admin.setPos(-2.5, 66, 20.5);
             PathRecorder.key(admin, TutorialKeyPacket.Action.GO);
-            CompoundTag st = ((TutorialModePacket) sent.get(sent.size() - 1)).state();
-            h.assertTrue(st.contains("c1") && st.contains("c2"), "G sets corner 1, then corner 2, where the admin stands (D737)");
-            PathRecorder.key(admin, TutorialKeyPacket.Action.UNDO);
-            h.assertTrue(!((TutorialModePacket) sent.get(sent.size() - 1)).state().contains("c2"), "Z undoes the last corner");
-            PathRecorder.key(admin, TutorialKeyPacket.Action.SAVE_AREA);
-            h.assertTrue(PathRecorder.inModeForTests(admin) && !TutorialService.get(server, TutorialStage.DRAFT, id).orElseThrow().area().isSet(), "SAVE AREA needs both corners");
+            h.assertTrue(!PathRecorder.inModeForTests(admin) && opens(adminSent, id) == 2
+                            && tutorialLines(server, "set the start area of the tutorial " + name).size() == 1,
+                    "the same area set again: area mode ends and the builder opens, with no second log line");
+            // at most 256 blocks a side, from the lower corner
+            PathRecorder.beginArea(admin, id);
+            admin.setPos(300.5, 60, 0.5);
             PathRecorder.key(admin, TutorialKeyPacket.Action.GO);
-            PathRecorder.key(admin, TutorialKeyPacket.Action.SAVE_AREA);
-            Tutorial.Area a = TutorialService.get(server, TutorialStage.DRAFT, id).orElseThrow().area();
-            h.assertTrue(!PathRecorder.inModeForTests(admin) && a.equals(new Tutorial.Area(Storage.currentServerId(), admin.level().dimension().location().toString(), -3, 60, 10, 10, 66, 20)),
-                    "the area is the box between the corners, on this server and world: " + a);
-            h.assertTrue(!tutorialLines(server, "set the start area of the tutorial Mining 101").isEmpty(), "logged (D735)");
+            admin.setPos(0.5, 60, 0.5);
+            PathRecorder.key(admin, TutorialKeyPacket.Action.GO);
+            a = TutorialService.get(server, TutorialStage.DRAFT, id).orElseThrow().area();
+            h.assertTrue(a.equals(new Tutorial.Area(Storage.currentServerId(), d, 0, 60, 0, 255, 60, 0)) && opens(adminSent, id) == 3,
+                    "a box wider than 256 is cut to 256 from its lower corner and still confirmed: " + a);
+            // the tutorial deleted between the corners: nothing saved, no builder
+            PathRecorder.beginArea(admin, id);
+            PathRecorder.key(admin, TutorialKeyPacket.Action.GO);
+            TutorialService.delete(server, null, "Other admin", id);
+            admin.setPos(20.5, 61, 20.5);
+            PathRecorder.key(admin, TutorialKeyPacket.Action.GO);
+            h.assertTrue(!PathRecorder.inModeForTests(admin) && opens(adminSent, id) == 3 && TutorialService.get(server, TutorialStage.DRAFT, id).isEmpty(),
+                    "a tutorial deleted before the second corner: area mode ends, nothing saved, the builder is not opened on it");
+        } finally {
+            reset(server, List.of(admin));
+        }
+        h.succeed();
+    }
+
+    @GameTest(template = EMPTY)
+    public void two_corners_make_an_area_that_publishes_and_offers_the_tutorial(GameTestHelper h) {
+        MinecraftServer server = h.getLevel().getServer();
+        List<Object> sent = new ArrayList<>();
+        ServerPlayer admin = admin(h);
+        ServerPlayer player = TestPlayers.mockServerPlayer(h);
+        try {
+            reset(server, List.of());
+            PathRecorder.useSenderForTests((p, o) -> {
+            });
+            TutorialAdmin.useSenderForTests((p, o) -> {
+            });
+            TutorialRunner.useForTests(System::currentTimeMillis, (p, o) -> sent.add(o));
+            // a tutorial that starts by an area, with one stop and nothing else missing
+            String id = TutorialService.create(server, admin, "", "Mine tour").tutorial().id();
+            TutorialService.editDraft(server, admin, "", id, t -> t.withStart(Tutorial.Start.AREA).withOffer("A tour of the mine?").withPoints(List.of(
+                    new Point(0, "Shaft", "", 0, 0, Place.NONE, TutorialPopup.defaults()))));
+            Tutorial before = TutorialService.get(server, TutorialStage.DRAFT, id).orElseThrow();
+            h.assertTrue(before.issues().stream().anyMatch(i -> i.problem() == Tutorial.Problem.NO_AREA), "before the corners: the area is missing: " + before.issues());
+            // the builder's SET AREA, corner 1, corner 2
+            TutorialAdmin.edit(admin, TutorialEditPacket.of(TutorialEditPacket.Action.SET_AREA, id));
+            h.assertTrue(PathRecorder.inModeForTests(admin), "SET AREA from the builder starts area mode");
+            admin.setPos(40.5, 60, 40.5);
+            PathRecorder.key(admin, TutorialKeyPacket.Action.GO);
+            admin.setPos(50.5, 70, 50.5);
+            PathRecorder.key(admin, TutorialKeyPacket.Action.GO);
+            Tutorial draft = TutorialService.get(server, TutorialStage.DRAFT, id).orElseThrow();
+            h.assertTrue(draft.area().isSet() && draft.issues().stream().noneMatch(i -> i.problem() == Tutorial.Problem.NO_AREA),
+                    "after the second corner the draft has its area and publish has nothing missing for it: " + draft.area() + " " + draft.issues());
+            TutorialAdmin.edit(admin, TutorialEditPacket.of(TutorialEditPacket.Action.PUBLISH, id));
+            Tutorial live = TutorialService.get(server, TutorialStage.PUBLISHED, id).orElse(null);
+            h.assertTrue(live != null && live.area().equals(draft.area()) && live.start() == Tutorial.Start.AREA, "PUBLISH takes the area: " + live);
+            // a player walking in is offered it
+            player.setPos(0.5, 64, 0.5);
+            TutorialRunner.joinForTests(player);
+            TutorialRunner.afterRules(player);
+            TutorialRunner.checkForTests(player);
+            h.assertTrue(sent.stream().noneMatch(o -> o instanceof TutorialOfferPacket), "outside the area: no offer");
+            player.setPos(45.5, 65, 45.5);
+            TutorialRunner.checkForTests(player);
+            h.assertTrue(sent.stream().anyMatch(o -> o instanceof TutorialOfferPacket p && p.tutorial().equals(id)) && TutorialRunner.offeringForTests(player, id),
+                    "walking into the area offers the tutorial (D738): " + sent);
         } finally {
             reset(server, List.of(admin));
         }

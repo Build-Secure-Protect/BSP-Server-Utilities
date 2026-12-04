@@ -9,7 +9,9 @@ import java.util.function.Supplier;
 
 /**
  * Client to server in path or area mode (SU-144; owner decisions D731, D737, D742): G (start, pause, resume; set a
- * corner), Z (undo the last point or corner), Delete (cancel), and the cards' FINISH PATH, KEEP WALKING, SAVE AREA and RESET.
+ * corner), Z (undo the last point or corner), Delete (cancel), and the path card's FINISH PATH and KEEP WALKING. SAVE_AREA
+ * and RESET_AREA are kept so the numbers on the wire stay the same; the server ignores them, because the second corner
+ * saves an area itself (SU-182).
  */
 public record TutorialKeyPacket(Action action) {
     public enum Action { GO, UNDO, CANCEL, FINISH, KEEP, SAVE_AREA, RESET_AREA }

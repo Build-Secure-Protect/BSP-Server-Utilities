@@ -494,7 +494,7 @@ public class AdminScreen extends Screen {
             clients.addWidgets(left(), top());
             return;
         }
-        if (tab == SERVERS || tab == LAG) {
+        if (tab == SERVERS || tab == LAG || tab == TUTORIAL) {
             return; // no boxes: everything on these tabs is drawn
         }
         if (tab == ROOMS) {
@@ -508,6 +508,9 @@ public class AdminScreen extends Screen {
         if (tab == SUPPORT) {
             support.addWidgets(left(), top());
             return;
+        }
+        if (tab != RULES) {
+            return; // only RULES gets the rules boxes: TUTORIAL fell through to them and typing there changed the rules (SU-183)
         }
         int x = left() + PANE_X, y = top(), paneW = paneW(), room = textRoom();
         loading = true;

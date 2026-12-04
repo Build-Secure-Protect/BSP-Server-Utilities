@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-04
+
+Two fixes for tutorials: start areas save on the second corner, and the staff screen's TUTORIAL tab no longer shows the rules boxes. Built against BSP-Core 1.29.1, like 0.29.0. The network protocol is still 14, so a mixed client and server still connect. A 0.29.1 client on a 0.29.0 server saves the area at the second corner as well. A 0.29.0 client on a 0.29.1 server works, but its chat shows the new messages as their raw keys and its builder opens on the first tutorial. Update the modpack and every server together.
+
+### Fixed
+- A tutorial's start area was never saved (SU-182). Setting the second corner left area mode running, because saving waited for a SAVE AREA card on the admin's screen. When that card did not come up, or was closed, there was no way to save: G started corner 1 again. So publishing always reported the area as missing, and walking in never started the tutorial. The second corner now saves the box straight away and ends area mode. A chat line gives the area's size and place, and the builder opens again on that tutorial, showing the area. The strip says "Set corner 1 here", then "Set corner 2 here and save", with the box's size so far (at most 256 a side, as saved). G pressed again on corner 1's own block (a double press, or a held key) saves nothing and says so. The builder opens only once no other screen is up, and on the tutorial's settings.
+- The TUTORIAL tab of the staff screen (`/su`) showed the RULES page's boxes over the tutorials list (SU-183): the popup's heading, intro and leave message, or a rule's title and text. They were the real boxes, so typing in them on the TUTORIAL tab changed the network's rules. The TUTORIAL tab has no boxes of its own now, like SERVERS and LAG, and only the RULES tab builds the rules boxes, so no other tab can show them. Wrong since 0.23.0.
+
 ## [0.29.0] - 2026-11-29
 
 Built against BSP-Core 1.29.1 (`BspKits` VERSION 4); BSP-Core 1.27.1 to 1.29.0 still answer the kits as before. The network protocol is still 14 and nothing changed on the client, so servers can take 0.29.0 one at a time, without a new modpack.

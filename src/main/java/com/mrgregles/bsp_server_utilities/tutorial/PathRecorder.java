@@ -5,6 +5,7 @@ import com.mrgregles.bsp_server_utilities.network.ServerUtilsNetwork;
 import com.mrgregles.bsp_server_utilities.network.TutorialKeyPacket;
 import com.mrgregles.bsp_server_utilities.network.TutorialModePacket;
 import com.mrgregles.bsp_server_utilities.storage.Storage;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -33,8 +34,10 @@ import java.util.function.BiConsumer;
  * next point's sphere the admin is asked to finish: FINISH PATH saves the path to the draft's link; KEEP WALKING goes on
  * recording, and walking out of the sphere and back in asks again.
  *
- * <p><b>Area mode</b>: SET AREA: G sets a corner where the admin stands, corner 1 then corner 2; Z undoes the last;
- * Delete cancels; with both set, SAVE AREA saves the box to the draft (RESET clears the corners).
+ * <p><b>Area mode</b>: SET AREA: G sets corner 1 where the admin stands; G at the second corner saves the box between
+ * them to the draft straight away, ends area mode, says so in chat and opens the builder on that tutorial again
+ * (SU-182: the save never waits on a card in the client). G on corner 1's own block saves nothing (a double press).
+ * Z takes corner 1 off; Delete cancels. G in another world starts corner 1 there.
  */
 public final class PathRecorder {
     public static final int STEP = 3;
@@ -128,12 +131,21 @@ public final class PathRecorder {
                     } else {
                         m.paused = !m.paused;
                     }
-                } else if (m.c1 == null || m.c2 != null) {
-                    m.c1 = admin.blockPosition();
-                    m.c2 = null;
-                    m.dimension = admin.level().dimension().location().toString();
-                } else if (admin.level().dimension().location().toString().equals(m.dimension)) {
-                    m.c2 = admin.blockPosition();
+                } else {
+                    String here = admin.level().dimension().location().toString();
+                    if (m.c1 == null || !here.equals(m.dimension)) {
+                        m.c1 = admin.blockPosition();
+                        m.c2 = null;
+                        m.dimension = here;
+                    } else if (admin.blockPosition().equals(m.c1)) {
+                        // a double press or a held G would save a one-block box over a good area (audit of SU-182)
+                        admin.sendSystemMessage(Component.translatable("message.bsp_server_utilities.tutorial.area_same_block"));
+                        return;
+                    } else {
+                        m.c2 = admin.blockPosition(); // the second corner completes the area (SU-182)
+                        saveArea(admin, m);
+                        return;
+                    }
                 }
             }
             case UNDO -> {
@@ -141,10 +153,8 @@ public final class PathRecorder {
                     if (m.samples.size() > 1) {
                         m.samples.remove(m.samples.size() - 1);
                     }
-                } else if (m.c2 != null) {
-                    m.c2 = null;
                 } else {
-                    m.c1 = null;
+                    m.c1 = null; // corner 2 is never kept: it saves the area (SU-182)
                 }
             }
             case CANCEL -> {
@@ -162,15 +172,8 @@ public final class PathRecorder {
                 m.asked = false;
                 m.dismissed = true;
             }
-            case SAVE_AREA -> {
-                if (m.kind == Kind.AREA && m.c1 != null && m.c2 != null) {
-                    saveArea(admin, m);
-                    return;
-                }
-            }
-            case RESET_AREA -> {
-                m.c1 = null;
-                m.c2 = null;
+            case SAVE_AREA, RESET_AREA -> {
+                // the second corner saves the area itself (SU-182); these keys keep their numbers on the wire only
             }
         }
         send(admin, MODES.get(admin.getUUID()));
@@ -222,12 +225,20 @@ public final class PathRecorder {
         TutorialService.Result r = TutorialService.editDraft(admin.server, admin, admin.getGameProfile().getName(), m.tutorial, t -> t.withArea(area));
         MODES.remove(admin.getUUID());
         send(admin, null);
-        if (r.tutorial() != null) {
-            Tutorial.Area a = r.tutorial().area();
+        Tutorial.Area a = r.tutorial() == null ? Tutorial.Area.NONE : r.tutorial().area();
+        if (!a.isSet() || !a.equals(area.sanitised())) { // deleted meanwhile, or refused: never an older area said as saved
+            admin.sendSystemMessage(Component.translatable("message.bsp_server_utilities.tutorial.area_lost"));
+            TutorialAdmin.refresh(admin.server);
+            return;
+        }
+        if (r.saved()) {
             TutorialAdmin.log(admin, "set the start area of the tutorial " + r.tutorial().name() + " on " + a.server() + ", " + a.dimension() + " from "
                     + a.x0() + " " + a.y0() + " " + a.z0() + " to " + a.x1() + " " + a.y1() + " " + a.z1());
         }
+        admin.sendSystemMessage(Component.translatable("message.bsp_server_utilities.tutorial.area_saved", r.tutorial().name(),
+                a.x1() - a.x0() + 1, a.y1() - a.y0() + 1, a.z1() - a.z0() + 1, a.server(), a.dimension()).withStyle(ChatFormatting.LIGHT_PURPLE));
         TutorialAdmin.refresh(admin.server);
+        TutorialAdmin.reopen(admin, m.tutorial); // back to the builder, which shows the area (tutorial_refined.html, D737)
     }
 
     /** Every other tick: the recording follows the admin, and arriving in the next point's sphere asks to finish. */
