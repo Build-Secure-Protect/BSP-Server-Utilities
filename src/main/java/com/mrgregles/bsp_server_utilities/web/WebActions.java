@@ -403,7 +403,10 @@ public final class WebActions {
                 Answer regions = WebRegions.handle(server, str(a, "action"), a, id, by); // the WORLDS tab and the map's regions (SU-158)
                 Answer shops = regions != null ? null : WebShops.handle(server, str(a, "action"), a, id, by); // the SHOPS tab (SU-165)
                 Answer kits = regions != null || shops != null ? null : WebKits.handle(server, str(a, "action"), a, id, by); // the KITS tab (SU-171)
-                yield regions != null ? regions : shops != null ? shops : kits != null ? kits : new Answer(id, false, "This server does not know that action; is it on the same version as the panel?");
+                Answer arenas = regions != null || shops != null || kits != null ? null : WebArenas.handle(server, str(a, "action"), a, id, by); // the ARENAS tab (SU-186)
+                Answer raidKits = regions != null || shops != null || kits != null || arenas != null ? null : WebRaidKits.handle(server, str(a, "action"), a, id, by); // RAID KITS (SU-189)
+                yield regions != null ? regions : shops != null ? shops : kits != null ? kits : arenas != null ? arenas : raidKits != null ? raidKits
+                        : new Answer(id, false, "This server does not know that action; is it on the same version as the panel?");
             }
         };
     }

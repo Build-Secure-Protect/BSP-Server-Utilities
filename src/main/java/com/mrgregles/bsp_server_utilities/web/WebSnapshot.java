@@ -53,6 +53,7 @@ public final class WebSnapshot {
         WebRegions.addTo(o); // which servers answer for their regions, and when they last changed (SU-158)
         WebShops.addTo(server, o); // which servers answer for the shops, and when shops and their own stalls last changed (SU-165)
         WebKits.addTo(server, o); // which servers answer for the kits, whether kits are on here, and when a kit last changed (SU-171)
+        WebArenas.addTo(server, o); // this server's arenas in a few numbers, its next starts, and when an arena or raid kit last changed (SU-186)
         JsonArray list = new JsonArray();
         for (ServerPlayer p : players) {
             list.add(player(server, p));

@@ -285,6 +285,7 @@ public final class WebRegions {
             case "open_for_buying" -> "open area";
             case "claim" -> "claim";
             case "mine" -> "mine";
+            case "arena" -> "arena";
             case "global" -> "world default";
             default -> "region";
         };

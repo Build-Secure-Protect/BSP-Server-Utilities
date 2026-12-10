@@ -39,6 +39,10 @@ import java.util.function.LongSupplier;
  * and settings as the panel's JSON ({@link #list}), and admin edits, removal, mine resets and creating from two corners
  * through Region Guard's own rules ({@code RegionGuardApi.get().admin()}). Only with Region Guard's api 10 or newer
  * ({@link #regionsReady}); its types are touched only inside {@link Live}, which is loaded only then (D782).</li>
+ * <li>The staff web panel's arenas (SU-186; owner decisions D895 to D919): every arena with its settings and live state,
+ * the upcoming events and the arena events, through {@code RegionGuardApi.get().arenas()}: read with api 12
+ * ({@link #arenasReadable}), schedules and controls with api 13 ({@link #arenasReady}); its types only inside
+ * {@link ArenaLive}, loaded only then.</li>
  * </ul>
  * Every regions call runs on the server thread: Region Guard refuses its api from any other.
  */
@@ -224,6 +228,7 @@ public final class RegionGuard {
             MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, RegionChangedEvent.class, e -> {
                 if (!e.timerOnly()) {
                     changed();
+                    arenaChanged(); // an arena's settings are a region's (SU-186): the panel reads its arenas again too
                 }
             });
         }
@@ -289,6 +294,10 @@ public final class RegionGuard {
             JsonArray tiers = new JsonArray();
             BspCore.coinTiers().forEach(tiers::add);
             out.add("coinTiers", tiers); // D779
+            Boolean noTotem = BspCore.noTotemServer();
+            if (noTotem != null) {
+                out.addProperty("noTotem", noTotem); // BSP-Core's rule for the whole server: the WORLDS tab's SERVER RULE card (SU-196, D925)
+            }
             return out;
         }
 
@@ -384,6 +393,12 @@ public final class RegionGuard {
             }
             o.addProperty("version", r.version());
             o.addProperty("updatedAt", r.updatedAt());
+            if (arenasReadable()) { // api 12 (SU-195, D926): the outline inside the box, and an arena's battle summary
+                o.addProperty("shape", r.shape() == null || r.shape().isBlank() ? "box" : r.shape());
+                if (r.arena() != null) {
+                    o.add("arena", ARENA_GSON.toJsonTree(r.arena()));
+                }
+            }
             return o;
         }
 
@@ -495,6 +510,11 @@ public final class RegionGuard {
             RegionView.Claim cur = r == null ? null : r.claim();
             // 1. the kind and its price (a plot's price and an open area's cost make the kind with it)
             String type = str(set, "type");
+            if (!type.isEmpty() && !type.equals(now) && (type.equals("arena") || now.equals("arena"))) {
+                // Region Guard's setType refuses arenas: they are made and changed through its arenas (SU-195, D922)
+                run.refuse("kind", "An arena is made, and its kind changed, on the ARENAS tab.");
+                return;
+            }
             Long price = num(c, "price"), cost = num(c, "costPerBlock"), min = num(c, "minSize"), max = num(c, "maxSize");
             long p = price != null ? price : cur == null ? 0 : cur.price();
             long k = cost != null ? cost : cur == null ? 0 : cur.costPerBlock();
@@ -750,9 +770,787 @@ public final class RegionGuard {
         }
     }
 
+    // ------------------------------------------------------------------ the staff panel's arenas (SU-186)
+
+    /** Region Guard's api that reads arenas ({@code arenas()}, its 0.10.0). Below {@link #ARENAS_API} they are read only (D905). */
+    public static final int ARENAS_READ_API = 12;
+    /** Region Guard's api with arena schedules and announcements (its 0.11.0): the panel's arena controls need it (D905). */
+    public static final int ARENAS_API = 13;
+    /** The most upcoming starts a snapshot carries, and how far ahead (D910: the board's timeline shows 12 hours). */
+    public static final int NEXT_MAX = 48;
+    public static final long NEXT_WITHIN_MS = 24 * 3_600_000L;
+    private static int apiVersion = Integer.MIN_VALUE;
+    @Nullable
+    private static Integer apiForTests;
+    private static volatile long arenasAt;
+    private static boolean arenasHeard;
+    /** Region Guard's records as JSON, by their own field names (the panel's contract, docs/API.md); nulls kept. */
+    private static final com.google.gson.Gson ARENA_GSON = new com.google.gson.GsonBuilder().serializeNulls().disableHtmlEscaping().create();
+
+    /**
+     * Region Guard's {@code API_VERSION} as installed, 0 without it. Read by reflection: as an interface constant it would be
+     * the number this mod was compiled against.
+     */
+    public static int apiVersion() {
+        if (apiForTests != null) {
+            return apiForTests;
+        }
+        if (apiVersion != Integer.MIN_VALUE) {
+            return apiVersion;
+        }
+        if (!isLoaded()) {
+            return 0; // not kept: asked again once mods are loaded
+        }
+        int v = 0;
+        try {
+            v = Class.forName("com.mrgregles.bsp_region_guard.api.RegionGuardApi").getField("API_VERSION").getInt(null);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            BSPServerUtilities.LOGGER.warn("BSP-Region Guard's api version could not be read: {}", e.toString());
+        }
+        apiVersion = v;
+        return v;
+    }
+
+    /** This server can read its arenas for the panel (api {@value #ARENAS_READ_API}, Region Guard 0.10.0). */
+    public static boolean arenasReadable() {
+        return apiVersion() >= ARENAS_READ_API;
+    }
+
+    /** This server has schedules, announcements and every arena control (api {@value #ARENAS_API}, Region Guard 0.11.0). */
+    public static boolean arenasReady() {
+        return apiVersion() >= ARENAS_API;
+    }
+
+    /** Tests: as if Region Guard's api were this (0: absent; null: as installed). */
+    public static void apiForTests(@Nullable Integer v) {
+        apiForTests = v;
+    }
+
+    /** When an arena here last changed (a setting, a start, an end, a sign-up; ms), 0 when none has since start. */
+    public static long arenasAt() {
+        return arenasAt;
+    }
+
+    static void arenaChanged() {
+        long now = clock.getAsLong();
+        arenasAt = Math.max(now, arenasAt + 1); // always moves, so two changes in one millisecond are both seen
+    }
+
+    /**
+     * One arena event as plain values, for the panel's live feed (D902): {@code event} is {@code started}, {@code ended},
+     * {@code death}, {@code signup}, {@code extracted}, {@code exit} or {@code announced}; {@code detail} holds that
+     * event's own fields (docs/API.md).
+     */
+    public record ArenaNews(String event, String dim, String arena, String arenaName, boolean raid, JsonObject detail) {
+    }
+
+    /**
+     * Once, at mod start: every arena event here goes to {@code then}, and a start, an end or a sign-up moves
+     * {@link #arenasAt}. Only with api {@value #ARENAS_API} (the announcements are its); false when not listening.
+     */
+    public static boolean listenForArenas(java.util.function.Consumer<ArenaNews> then) {
+        if (arenasHeard) {
+            return true;
+        }
+        if (!arenasReady()) {
+            return false;
+        }
+        try {
+            ArenaLive.listen(then);
+            arenasHeard = true;
+        } catch (RuntimeException | LinkageError e) {
+            BSPServerUtilities.LOGGER.warn("BSP-Region Guard's arena events could not be heard: {}", e.toString()); // never stops the mod loading
+        }
+        return arenasHeard;
+    }
+
+    /** {@code arenas_list}'s data: every arena of this server whole, the terrain profiles and the loot tiers. */
+    public static JsonObject arenaList(MinecraftServer server) {
+        return ArenaLive.list(server);
+    }
+
+    /** One arena whole, or null when there is none by that id in that world. */
+    @Nullable
+    public static JsonObject arena(ServerLevel level, String id) {
+        return ArenaLive.one(level, id);
+    }
+
+    /** An arena's live part, cheap enough for an open page to ask every 2 seconds (D901); null when there is no such arena. */
+    @Nullable
+    public static JsonObject arenaLive(ServerLevel level, String id) {
+        return ArenaLive.live(level, id);
+    }
+
+    /** What a pin can grow in this world and the guards it can have (the planner's pickers). */
+    public static JsonObject arenaChoices(ServerLevel level) {
+        return ArenaLive.choices(level);
+    }
+
+    /** The network's arena events of the next 7 days as this server knows them, earliest first (api {@value #ARENAS_API}). */
+    public static JsonArray upcoming(MinecraftServer server) {
+        return ArenaLive.upcoming(server);
+    }
+
+    /** The snapshot's {@code arenaList}: each arena here in a few numbers (D901). */
+    public static JsonArray arenaSummaries(MinecraftServer server) {
+        return ArenaLive.summaries(server);
+    }
+
+    /** The snapshot's {@code arenasNext}: this server's own starts within {@link #NEXT_WITHIN_MS}, at most {@link #NEXT_MAX}. */
+    public static JsonArray arenasNext(MinecraftServer server, long now) {
+        return ArenaLive.next(server, now);
+    }
+
+    // ------------------------------------------------------------------ the arena controls (SU-187; api 13)
+
+    /**
+     * {@code arena_set}: the panel's changes to one arena's settings, applied in the order given with each call's version
+     * passed to the next, stopping at the first refusal (nothing is rolled back), as a region's save does (D783). Each
+     * change is an object with {@code what} and that control's own fields (docs/API.md). A spot is in the arena's world
+     * (D899).
+     */
+    public static Done arenaSet(ServerLevel level, String id, int version, String actor, JsonArray changes) {
+        return ArenaLive.set(level, id, version, actor, changes);
+    }
+
+    /** {@code arena_make}: a region made an arena (it keeps its corners). */
+    public static Done arenaMake(ServerLevel level, String region, int version, String actor) {
+        return ArenaLive.done(ArenaLive.arenas().make(level, region, version, actor));
+    }
+
+    /** START: a battle (or a raid's warning) of {@code seconds}, or null for the arena's last time. */
+    public static Done arenaStart(ServerLevel level, String id, String actor, @Nullable Integer seconds) {
+        return ArenaLive.done(ArenaLive.arenas().start(level, id, actor, seconds));
+    }
+
+    /** STOP: ends the battle or raid, or cancels a raid that is starting. */
+    public static Done arenaStop(ServerLevel level, String id, String actor) {
+        return ArenaLive.done(ArenaLive.arenas().stop(level, id, actor));
+    }
+
+    /** REGENERATE: regrows the terrain from {@code profile}, or null for the next. */
+    public static Done arenaRegrow(ServerLevel level, String id, String actor, @Nullable String profile) {
+        return ArenaLive.done(ArenaLive.arenas().regrow(level, id, actor, profile));
+    }
+
+    /** CRASHED: a fighter or raider who logged out, by name, is not penalised or keeps their found loot. */
+    public static Done arenaCrashed(ServerLevel level, String actor, String playerName) {
+        return ArenaLive.done(ArenaLive.arenas().markCrashed(level, actor, playerName));
+    }
+
+    /** SIGN UP: a player online on this server, for the arena's next raid. */
+    public static Done arenaSignUp(ServerLevel level, String id, String actor, UUID player) {
+        return ArenaLive.done(ArenaLive.arenas().signUp(level, id, actor, player));
+    }
+
+    /** CANCEL: a player taken off whatever raid sign-up they are on. */
+    public static Done arenaSignUpCancel(ServerLevel level, String actor, UUID player) {
+        return ArenaLive.done(ArenaLive.arenas().cancelSignUp(level, actor, player));
+    }
+
+    // ------------------------------------------------------------------ profiles, loot tiers and raid stashes (SU-188)
+
+    /** This server's terrain profiles and loot tiers, as {@code arenas_list} sends them (D904: each server has its own). */
+    public static JsonObject arenaShared() {
+        return ArenaLive.shared();
+    }
+
+    /**
+     * {@code arena_profile}: {@code op} is {@code create} ({@code name}), {@code copy} ({@code from}, {@code name}),
+     * {@code delete} ({@code profile}), {@code set} ({@code profile}, {@code setting} as {@code /rg arena profile set}
+     * takes it) or {@code structures} ({@code profile}, {@code edit}, {@code index}, {@code value}). No version: a profile
+     * is shared by every arena of the server.
+     */
+    public static Done arenaProfile(ServerLevel level, String actor, String op, JsonObject a) {
+        return ArenaLive.profile(level, actor, op, a);
+    }
+
+    /** {@code arena_loot_tier}: a loot tier's {@code name}, {@code chest}, {@code add}, {@code remove} or {@code scale}. */
+    public static Done arenaLootTier(ServerLevel level, String actor, String tier, String edit, String value) {
+        return ArenaLive.done(ArenaLive.arenas().editLootTier(level, actor, tier, edit, value));
+    }
+
+    /** Copies of a player's raid stash on this server, oldest first. */
+    public static List<net.minecraft.world.item.ItemStack> stash(MinecraftServer server, UUID player) {
+        return ArenaLive.arenas().stash(server, player);
+    }
+
+    /** A player's raid record on this server, by Region Guard's own field names. */
+    public static JsonObject raidRecord(MinecraftServer server, UUID player) {
+        return ArenaLive.tree(ArenaLive.arenas().record(server, player));
+    }
+
+    public static Done stashAdd(MinecraftServer server, String actor, UUID player, List<net.minecraft.world.item.ItemStack> stacks) {
+        return ArenaLive.done(ArenaLive.arenas().addToStash(server, actor, player, stacks));
+    }
+
+    /** Removes stack {@code index} (from 0) if it is still {@code expected} (item, tags and count). */
+    public static Done stashRemove(MinecraftServer server, String actor, UUID player, int index, net.minecraft.world.item.ItemStack expected) {
+        return ArenaLive.done(ArenaLive.arenas().removeFromStash(server, actor, player, index, expected));
+    }
+
+    public static Done stashClear(MinecraftServer server, String actor, UUID player) {
+        return ArenaLive.done(ArenaLive.arenas().clearStash(server, actor, player));
+    }
+
+    /** An arena's summary from its JSON (works for any api from {@value #ARENAS_READ_API}: missing parts read as none). */
+    static JsonObject summary(JsonObject a) {
+        JsonObject s = new JsonObject();
+        for (String k : List.of("id", "name", "dimension", "mode", "shape")) {
+            s.addProperty(k, text(a, k));
+        }
+        s.addProperty("version", whole(a, "version"));
+        JsonObject live = obj(a, "live");
+        s.addProperty("running", live != null && live.has("running") && live.get("running").getAsBoolean());
+        for (String k : List.of("secondsLeft", "startsIn", "autoStartIn")) {
+            s.addProperty(k, live == null ? -1 : whole(live, k));
+        }
+        int fighting = 0, fighters = 0;
+        for (JsonElement e : items(live, "fighters")) {
+            fighters++;
+            if ("in".equals(text(e.getAsJsonObject(), "state"))) {
+                fighting++;
+            }
+        }
+        int raiders = 0, out = 0;
+        for (JsonElement e : items(live, "raiders")) {
+            raiders++;
+            if ("out".equals(text(e.getAsJsonObject(), "how"))) {
+                out++;
+            }
+        }
+        s.addProperty("fighters", fighters);
+        s.addProperty("fighting", fighting);
+        s.addProperty("raiders", raiders);
+        s.addProperty("raidersOut", out);
+        s.addProperty("signedUp", items(live, "signedUp").size());
+        s.addProperty("extracting", items(live, "extracting").size());
+        JsonObject terrain = obj(a, "terrain");
+        s.addProperty("regrowing", terrain == null ? -1 : whole(terrain, "regrowing"));
+        JsonObject schedule = obj(a, "schedule");
+        s.addProperty("nextStart", schedule == null ? -1 : whole(schedule, "nextStart"));
+        s.addProperty("minPlayers", schedule == null ? 0 : whole(schedule, "minPlayers"));
+        JsonObject raid = obj(a, "raid");
+        if (raid != null) {
+            s.addProperty("raidMin", whole(raid, "min"));
+        }
+        return s;
+    }
+
+    /** A player's name: online here, else this server's own cache of profiles (never asked of Mojang); the id when unknown. */
+    public static String nameOf(MinecraftServer server, @Nullable UUID id) {
+        if (id == null) {
+            return "";
+        }
+        net.minecraft.server.level.ServerPlayer p = server.getPlayerList().getPlayer(id);
+        if (p != null) {
+            return p.getGameProfile().getName();
+        }
+        try {
+            net.minecraft.server.players.GameProfileCache cache = server.getProfileCache();
+            if (cache != null) {
+                java.util.Optional<com.mojang.authlib.GameProfile> g = cache.get(id);
+                if (g.isPresent() && g.get().getName() != null) {
+                    return g.get().getName();
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // no name: the id
+        }
+        return id.toString();
+    }
+
+    // ------------------------------------------------------------------ Region Guard's arena types, loaded only with api 12
+
+    private static final class ArenaLive {
+        private ArenaLive() {
+        }
+
+        private static com.mrgregles.bsp_region_guard.api.ArenaService arenas() {
+            return RegionGuardApi.get().arenas();
+        }
+
+        static JsonObject tree(Object record) {
+            return ARENA_GSON.toJsonTree(record).getAsJsonObject();
+        }
+
+        static void listen(java.util.function.Consumer<ArenaNews> then) {
+            MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, com.mrgregles.bsp_region_guard.api.event.ArenaEvent.class, e -> {
+                try {
+                    ArenaNews n = news(e);
+                    if (n == null) {
+                        return;
+                    }
+                    if (n.event().equals("started") || n.event().equals("ended") || n.event().equals("signup")) {
+                        arenaChanged();
+                    }
+                    then.accept(n);
+                } catch (RuntimeException | LinkageError x) {
+                    // nothing thrown here may reach Region Guard's battle or raid
+                    BSPServerUtilities.LOGGER.warn("BSP-Server Utilities: an arena event did not reach the staff panel: {}", x.toString());
+                }
+            });
+        }
+
+        @Nullable
+        static ArenaNews news(com.mrgregles.bsp_region_guard.api.event.ArenaEvent e) {
+            MinecraftServer server = e.level().getServer();
+            JsonObject d = new JsonObject();
+            String ev;
+            if (e instanceof com.mrgregles.bsp_region_guard.api.event.ArenaEvent.Started s) {
+                ev = "started";
+                d.addProperty("seconds", s.seconds());
+                d.add("fighters", names(server, s.fighters()));
+            } else if (e instanceof com.mrgregles.bsp_region_guard.api.event.ArenaEvent.Ended en) {
+                ev = "ended";
+                d.addProperty("reason", en.reason().name());
+                d.add("places", names(server, en.places()));
+            } else if (e instanceof com.mrgregles.bsp_region_guard.api.event.ArenaEvent.Death de) {
+                ev = "death";
+                player(d, de.player(), de.playerName());
+                d.addProperty("killer", de.killer() == null ? "" : de.killer().toString());
+                d.addProperty("killerName", de.killer() == null ? "" : nameOf(server, de.killer()));
+            } else if (e instanceof com.mrgregles.bsp_region_guard.api.event.ArenaEvent.SignUp su) {
+                ev = "signup";
+                player(d, su.player(), su.playerName());
+                d.addProperty("change", su.change().name());
+                d.addProperty("signedUp", su.signedUp());
+            } else if (e instanceof com.mrgregles.bsp_region_guard.api.event.ArenaEvent.Extracted ex) {
+                ev = "extracted";
+                player(d, ex.player(), ex.playerName());
+                d.addProperty("stacks", ex.stacks());
+                d.addProperty("used", ex.used());
+                d.addProperty("slots", ex.slots());
+                d.addProperty("point", ex.point());
+            } else if (e instanceof com.mrgregles.bsp_region_guard.api.event.ArenaEvent.Exit x) {
+                ev = "exit";
+                player(d, x.player(), x.playerName());
+                d.addProperty("how", x.how().name());
+                d.addProperty("kept", x.kept());
+                d.addProperty("lost", x.lost());
+            } else if (e instanceof com.mrgregles.bsp_region_guard.api.event.ArenaEvent.Announced an) {
+                ev = "announced";
+                d.addProperty("stage", an.stage());
+                d.addProperty("startMillis", an.startMillis());
+                d.addProperty("reach", an.reach());
+                d.addProperty("text", an.text());
+            } else {
+                return null; // a kind this build does not know: not sent
+            }
+            return new ArenaNews(ev, e.level().dimension().location().toString(), e.arenaId(), e.arenaName(), e.raid(), d);
+        }
+
+        private static void player(JsonObject d, UUID id, String name) {
+            d.addProperty("player", id == null ? "" : id.toString());
+            d.addProperty("playerName", name == null ? "" : name);
+        }
+
+        /** At most 64 names, in the order given. */
+        private static JsonArray names(MinecraftServer server, java.util.Collection<UUID> ids) {
+            JsonArray out = new JsonArray();
+            for (UUID id : ids) {
+                if (out.size() >= 64) {
+                    break;
+                }
+                out.add(nameOf(server, id));
+            }
+            return out;
+        }
+
+        static JsonObject list(MinecraftServer server) {
+            JsonArray all = new JsonArray();
+            String zone = "";
+            for (ServerLevel level : server.getAllLevels()) {
+                for (Object a : arenas().all(level)) {
+                    JsonObject t = tree(a);
+                    all.add(t);
+                    JsonObject sc = obj(t, "schedule");
+                    if (zone.isEmpty() && sc != null) {
+                        zone = text(sc, "zone");
+                    }
+                }
+            }
+            JsonArray profiles = new JsonArray(), tiers = new JsonArray();
+            arenas().profiles().forEach(p -> profiles.add(tree(p)));
+            arenas().lootTiers().forEach(t -> tiers.add(tree(t)));
+            JsonObject out = new JsonObject();
+            out.addProperty("v", 1);
+            out.addProperty("api", apiVersion());
+            out.addProperty("rg", RegionGuardApi.get().modVersion());
+            out.addProperty("zone", zone);
+            out.add("arenas", all);
+            out.add("profiles", profiles);
+            out.add("lootTiers", tiers);
+            return out;
+        }
+
+        @Nullable
+        static JsonObject one(ServerLevel level, String id) {
+            Object a = arenas().get(level, id);
+            return a == null ? null : tree(a);
+        }
+
+        @Nullable
+        static JsonObject live(ServerLevel level, String id) {
+            JsonObject a = one(level, id);
+            if (a == null) {
+                return null;
+            }
+            JsonObject out = new JsonObject();
+            out.addProperty("version", whole(a, "version"));
+            out.add("live", a.has("live") ? a.get("live") : com.google.gson.JsonNull.INSTANCE);
+            JsonObject terrain = obj(a, "terrain");
+            out.addProperty("regrowing", terrain == null ? -1 : whole(terrain, "regrowing"));
+            JsonArray points = new JsonArray();
+            JsonObject raid = obj(a, "raid");
+            for (JsonElement p : items(raid, "points")) {
+                JsonObject one = new JsonObject();
+                one.addProperty("kind", text(p.getAsJsonObject(), "kind"));
+                one.addProperty("state", text(p.getAsJsonObject(), "state"));
+                points.add(one);
+            }
+            out.add("points", points);
+            JsonObject schedule = obj(a, "schedule");
+            out.addProperty("nextStart", schedule == null ? -1 : whole(schedule, "nextStart"));
+            return out;
+        }
+
+        static JsonObject choices(ServerLevel level) {
+            JsonObject out = new JsonObject();
+            JsonArray s = new JsonArray(), bosses = new JsonArray(), mobs = new JsonArray();
+            arenas().structures(level).forEach(s::add);
+            arenas().guardChoices(true).forEach(bosses::add);
+            arenas().guardChoices(false).forEach(mobs::add);
+            out.add("structures", s);
+            out.add("bosses", bosses);
+            out.add("mobs", mobs);
+            return out;
+        }
+
+        static JsonArray upcoming(MinecraftServer server) {
+            JsonArray out = new JsonArray();
+            arenas().upcoming(server).forEach(u -> out.add(tree(u)));
+            return out;
+        }
+
+        static JsonArray summaries(MinecraftServer server) {
+            JsonArray out = new JsonArray();
+            for (ServerLevel level : server.getAllLevels()) {
+                for (Object a : arenas().all(level)) {
+                    out.add(summary(tree(a)));
+                }
+            }
+            return out;
+        }
+
+        // -------------------------------------------------------------- the controls (SU-187)
+
+        static Done done(RegionAdmin.Result r) {
+            return Done.of(r.ok(), r.stale(), r.message(), r.regionId(), r.version());
+        }
+
+        static Done set(ServerLevel level, String id, int version, String actor, JsonArray changes) {
+            com.mrgregles.bsp_region_guard.api.ArenaService s = arenas();
+            if (s.get(level, id) == null) {
+                return Done.of(false, false, "There is no arena " + id + " in " + level.dimension().location() + " any more.", null, -1);
+            }
+            Live.Run run = new Live.Run(id, version);
+            for (JsonElement e : changes) {
+                String what = cut(e.isJsonObject() ? str(e.getAsJsonObject(), "what") : "", 40); // into the answer and the Action Log: never a panel's long text
+                try {
+                    change(level, actor, s, e.getAsJsonObject(), what, run);
+                } catch (RuntimeException x) { // a field missing or of the wrong kind: it stops there, as a refusal would
+                    run.refuse(what.isEmpty() ? "a change" : what, "The panel's " + (what.isEmpty() ? "change" : what) + " could not be read ("
+                            + (x.getMessage() == null || x.getMessage().isBlank() ? x.getClass().getSimpleName() : cut(x.getMessage(), 80)) + ").");
+                }
+            }
+            return run.done();
+        }
+
+        /** One change: its fields read first (a bad one throws before Region Guard is asked), then the call as a step. */
+        private static void change(ServerLevel level, String actor, com.mrgregles.bsp_region_guard.api.ArenaService s, JsonObject c, String what, Live.Run run) {
+            switch (what) {
+                // BATTLE
+                case "mode" -> {
+                    boolean extraction = flag(c, "extraction");
+                    run.step(extraction ? "mode extraction" : "mode PvP", (i, v) -> s.setMode(level, i, v, actor, extraction));
+                }
+                case "pvp" -> {
+                    boolean on = flag(c, "on");
+                    run.step("PvP between battles " + onOff(on), (i, v) -> s.setPvp(level, i, v, actor, on));
+                }
+                case "shape" -> {
+                    String shape = str(c, "shape");
+                    run.step("shape " + shape, (i, v) -> s.setShape(level, i, v, actor, shape));
+                }
+                case "height" -> {
+                    int bottom = need(c, "bottom"), top = need(c, "top");
+                    run.step("height " + bottom + " to " + top, (i, v) -> s.setHeight(level, i, v, actor, bottom, top));
+                }
+                case "exit" -> {
+                    RegionView.Location spot = spot(level, c, null); // read first; its facing, when none was sent, is the exit's as it is by then
+                    run.step(spot == null ? "no exit spot" : "exit spot " + at(spot), (i, v) -> {
+                        com.mrgregles.bsp_region_guard.api.ArenaInfo now = s.get(level, i);
+                        return s.setExit(level, i, v, actor, spot == null ? null : spot(level, c, now == null || now.battle() == null ? null : now.battle().exit()));
+                    });
+                }
+                case "combat_log" -> {
+                    boolean on = flag(c, "on");
+                    run.step("combat log " + onOff(on), (i, v) -> s.setCombatLog(level, i, v, actor, on));
+                }
+                case "login_time" -> {
+                    int seconds = need(c, "seconds");
+                    run.step("login time " + seconds + " s", (i, v) -> s.setLoginTime(level, i, v, actor, seconds));
+                }
+                // PODIUM & SKY
+                case "podium" -> {
+                    int place = need(c, "place");
+                    RegionView.Location spot = spot(level, c, null);
+                    run.step(spot == null ? "no podium spot " + place : "podium spot " + place + " " + at(spot), (i, v) -> {
+                        com.mrgregles.bsp_region_guard.api.ArenaInfo now = s.get(level, i);
+                        com.mrgregles.bsp_region_guard.api.ArenaInfo.Podium p = now == null ? null : now.podium();
+                        return s.setPodium(level, i, v, actor, place, spot == null ? null : spot(level, c, p == null ? null : place == 1 ? p.first() : place == 2 ? p.second() : place == 3 ? p.third() : null));
+                    });
+                }
+                case "announce" -> {
+                    String announce = str(c, "announce");
+                    run.step("winners' line " + announce, (i, v) -> s.setAnnounce(level, i, v, actor, announce));
+                }
+                case "sky" -> {
+                    String setting = str(c, "setting").strip();
+                    run.step("sky timer " + setting, (i, v) -> s.sky(level, i, v, actor, setting));
+                }
+                // CAMERAS
+                case "camera_add" -> {
+                    RegionView.Location spot = spot(level, c, null);
+                    if (spot == null) {
+                        throw new IllegalArgumentException("a camera needs a spot");
+                    }
+                    String name = str(c, "name").strip();
+                    run.step("camera " + (name.isEmpty() ? "" : name + " ") + at(spot), (i, v) -> s.addCamera(level, i, v, actor, spot, name.isEmpty() ? null : name));
+                }
+                case "camera_delete" -> {
+                    int number = need(c, "number");
+                    run.step("camera " + number + " deleted", (i, v) -> s.deleteCamera(level, i, v, actor, number));
+                }
+                case "camera_rename" -> {
+                    int number = need(c, "number");
+                    String name = str(c, "name").strip();
+                    run.step("camera " + number + " named " + name, (i, v) -> s.renameCamera(level, i, v, actor, number, name));
+                }
+                // INSURANCE
+                case "tier_add" -> run.step("an insurance tier", (i, v) -> s.addInsuranceTier(level, i, v, actor));
+                case "tier_set" -> {
+                    int number = need(c, "number");
+                    String field = str(c, "field"), value = value(c, "value");
+                    run.step("insurance tier " + number + " " + field + " " + value, (i, v) -> s.setInsuranceTier(level, i, v, actor, number, field, value));
+                }
+                case "tier_delete" -> {
+                    int number = need(c, "number");
+                    run.step("insurance tier " + number + " deleted", (i, v) -> s.deleteInsuranceTier(level, i, v, actor, number));
+                }
+                // TERRAIN
+                case "profile_use" -> {
+                    String profile = str(c, "profile");
+                    boolean on = flag(c, "on");
+                    run.step("terrain profile " + profile + " " + onOff(on), (i, v) -> s.useProfile(level, i, v, actor, profile, on));
+                }
+                case "profiles_random" -> {
+                    boolean random = flag(c, "random");
+                    run.step(random ? "terrain profiles at random" : "terrain profiles in turn", (i, v) -> s.setRandomProfiles(level, i, v, actor, random));
+                }
+                case "reroll" -> run.step("a new seed", (i, v) -> s.reroll(level, i, v, actor));
+                // the planner
+                case "pin_add" -> {
+                    String structure = str(c, "structure");
+                    int x = need(c, "x"), z = need(c, "z");
+                    run.step("pin " + structure + " at " + x + " " + z, (i, v) -> s.pin(level, i, v, actor, structure, x, z));
+                }
+                case "pin_edit" -> {
+                    int index = need(c, "index");
+                    String edit = cut(str(c, "edit"), 16), value = cut(given(c, "value"), 80);
+                    run.step(("pin " + index + " " + edit + " " + value).strip(), (i, v) -> s.editPin(level, i, v, actor, index, edit, value));
+                }
+                case "guards" -> {
+                    int pin = need(c, "pin");
+                    String edit = cut(str(c, "edit"), 16), value = cut(given(c, "value"), 80);
+                    run.step(("pin " + pin + " guards " + edit + " " + value).strip(), (i, v) -> s.editGuards(level, i, v, actor, pin, edit, value));
+                }
+                // EXTRACTION
+                case "raid" -> {
+                    String setting = str(c, "setting"), value = value(c, "value");
+                    run.step("raid " + setting + " " + value, (i, v) -> s.raidSetting(level, i, v, actor, setting, value));
+                }
+                case "point_add" -> {
+                    String kind = str(c, "kind"), place = str(c, "place");
+                    int x = need(c, "x"), z = need(c, "z");
+                    run.step("raid point " + kind + " at " + x + " " + z, (i, v) -> s.addRaidPoint(level, i, v, actor, kind, x, z, place.isBlank() ? null : place));
+                }
+                case "point_move" -> {
+                    int number = need(c, "number"), x = need(c, "x"), z = need(c, "z");
+                    run.step("raid point " + number + " to " + x + " " + z, (i, v) -> s.moveRaidPoint(level, i, v, actor, number, x, z));
+                }
+                case "point_place" -> {
+                    int number = need(c, "number");
+                    String place = str(c, "place");
+                    run.step("raid point " + number + " place " + place, (i, v) -> s.setRaidPointPlace(level, i, v, actor, number, place));
+                }
+                case "point_delete" -> {
+                    int number = need(c, "number");
+                    run.step("raid point " + number + " deleted", (i, v) -> s.deleteRaidPoint(level, i, v, actor, number));
+                }
+                // SCHEDULE (D908): times in the network's zone, numbers from 1
+                case "time_add" -> {
+                    String time = str(c, "time").strip();
+                    List<String> days = strings(c, "days");
+                    int length = c.has("length") ? need(c, "length") : 0;
+                    run.step("start time " + time + daysText(days), (i, v) -> s.addScheduleTime(level, i, v, actor, time, days, length));
+                }
+                case "time_edit" -> {
+                    int number = need(c, "number");
+                    String time = str(c, "time").strip();
+                    List<String> days = strings(c, "days");
+                    int length = c.has("length") ? need(c, "length") : 0;
+                    run.step("start time " + number + " to " + time + daysText(days), (i, v) -> s.editScheduleTime(level, i, v, actor, number, time, days, length));
+                }
+                case "time_delete" -> {
+                    int number = need(c, "number");
+                    run.step("start time " + number + " deleted", (i, v) -> s.deleteScheduleTime(level, i, v, actor, number));
+                }
+                case "warnings" -> {
+                    if (!c.has("minutes") || !c.get("minutes").isJsonArray()) {
+                        throw new IllegalArgumentException("no minutes");
+                    }
+                    if (c.getAsJsonArray("minutes").size() > 4) {
+                        throw new IllegalArgumentException("at most four warnings");
+                    }
+                    List<Integer> minutes = new ArrayList<>();
+                    for (JsonElement m : c.getAsJsonArray("minutes")) {
+                        minutes.add(m.getAsInt());
+                    }
+                    boolean atStart = flag(c, "atStart");
+                    List<String> said = new ArrayList<>();
+                    minutes.forEach(m -> said.add(m + " min"));
+                    if (atStart) {
+                        said.add("at the start");
+                    }
+                    run.step(said.isEmpty() ? "no warnings" : "warnings " + String.join(", ", said), (i, v) -> s.setWarnings(level, i, v, actor, minutes, atStart));
+                }
+                case "reach" -> {
+                    String reach = str(c, "reach");
+                    run.step("announcements " + reach, (i, v) -> s.setReach(level, i, v, actor, reach));
+                }
+                case "min_players" -> {
+                    int players = need(c, "players");
+                    run.step("at least " + players + (players == 1 ? " player" : " players"), (i, v) -> s.setMinPlayers(level, i, v, actor, players));
+                }
+                default -> run.refuse(what.isEmpty() ? "a change" : what, "This server does not know the change \"" + what + "\"; is it on the same version as the panel?");
+            }
+        }
+
+        /**
+         * A change's {@code spot} in the arena's world (D899): null for JSON null (clear it). x, y and z as sent; a facing
+         * not sent stays as it was, else north and level (D786).
+         */
+        @Nullable
+        private static RegionView.Location spot(ServerLevel level, JsonObject c, @Nullable RegionView.Location was) {
+            if (!c.has("spot")) {
+                throw new IllegalArgumentException("no spot");
+            }
+            if (c.get("spot").isJsonNull()) {
+                return null;
+            }
+            JsonObject o = c.getAsJsonObject("spot");
+            double x = o.get("x").getAsDouble(), y = o.get("y").getAsDouble(), z = o.get("z").getAsDouble();
+            float yaw = o.has("yaw") && !o.get("yaw").isJsonNull() ? o.get("yaw").getAsFloat() : was != null ? was.yaw() : 180f;
+            float pitch = o.has("pitch") && !o.get("pitch").isJsonNull() ? o.get("pitch").getAsFloat() : was != null ? was.pitch() : 0f;
+            if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z) || !Float.isFinite(yaw) || !Float.isFinite(pitch) || pitch < -90f || pitch > 90f) {
+                throw new IllegalArgumentException("not a spot");
+            }
+            return new RegionView.Location(level.dimension().location().toString(), x, y, z, yaw, pitch);
+        }
+
+        private static String daysText(List<String> days) {
+            return days.isEmpty() ? " every day" : " on " + String.join(", ", days);
+        }
+
+        static JsonObject shared() {
+            JsonArray profiles = new JsonArray(), tiers = new JsonArray();
+            arenas().profiles().forEach(p -> profiles.add(tree(p)));
+            arenas().lootTiers().forEach(t -> tiers.add(tree(t)));
+            JsonObject out = new JsonObject();
+            out.add("profiles", profiles);
+            out.add("lootTiers", tiers);
+            return out;
+        }
+
+        static Done profile(ServerLevel level, String actor, String op, JsonObject a) {
+            com.mrgregles.bsp_region_guard.api.ArenaService s = arenas();
+            return switch (op) {
+                case "create" -> done(s.createProfile(level, actor, str(a, "name").strip()));
+                case "copy" -> done(s.copyProfile(level, actor, str(a, "from"), str(a, "name").strip()));
+                case "delete" -> done(s.deleteProfile(level, actor, str(a, "profile")));
+                case "set" -> done(s.setProfile(level, actor, str(a, "profile"), str(a, "setting").strip()));
+                case "structures" -> {
+                    Long index = num(a, "index");
+                    boolean adds = str(a, "edit").equals("add");
+                    if (!adds && (index == null || index < 0 || index > Integer.MAX_VALUE)) {
+                        yield Done.of(false, false, "Which of the profile's structures was not said.", null, -1); // never the first one by default (audit)
+                    }
+                    yield done(s.editRandomStructures(level, actor, str(a, "profile"), str(a, "edit"), index == null ? 0 : (int) (long) index, value(a, "value")));
+                }
+                default -> Done.of(false, false, "This server does not know the profile change \"" + op + "\"; is it on the same version as the panel?", null, -1);
+            };
+        }
+
+        private static String at(RegionView.Location l) {
+            return "at " + (int) Math.floor(l.x()) + " " + (int) Math.floor(l.y()) + " " + (int) Math.floor(l.z());
+        }
+
+        static JsonArray next(MinecraftServer server, long now) {
+            java.util.Set<String> mine = new java.util.HashSet<>();
+            for (ServerLevel level : server.getAllLevels()) {
+                for (com.mrgregles.bsp_region_guard.api.ArenaInfo a : arenas().all(level)) {
+                    mine.add(level.dimension().location() + "|" + a.id());
+                }
+            }
+            JsonArray out = new JsonArray();
+            for (com.mrgregles.bsp_region_guard.api.ArenaInfo.Upcoming u : arenas().upcoming(server)) {
+                if (out.size() >= NEXT_MAX) {
+                    break;
+                }
+                if (mine.contains(u.dimension() + "|" + u.arenaId()) && u.startMillis() >= now - 60_000L && u.startMillis() <= now + NEXT_WITHIN_MS) {
+                    out.add(tree(u));
+                }
+            }
+            return out;
+        }
+    }
+
     // ------------------------------------------------------------------ JSON helpers (no Region Guard types)
 
     static final String GLOBAL = "__global__";
+
+    @Nullable
+    private static JsonObject obj(@Nullable JsonObject o, String k) {
+        return o != null && o.has(k) && o.get(k).isJsonObject() ? o.getAsJsonObject(k) : null;
+    }
+
+    private static JsonArray items(@Nullable JsonObject o, String k) {
+        return o != null && o.has(k) && o.get(k).isJsonArray() ? o.getAsJsonArray(k) : new JsonArray();
+    }
+
+    private static String text(@Nullable JsonObject o, String k) {
+        return o != null && o.has(k) && o.get(k).isJsonPrimitive() ? o.get(k).getAsString() : "";
+    }
+
+    private static long whole(@Nullable JsonObject o, String k) {
+        try {
+            return o != null && o.has(k) && o.get(k).isJsonPrimitive() && o.get(k).getAsJsonPrimitive().isNumber() ? o.get(k).getAsLong() : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
 
     private static String str(JsonObject o, String k) {
         return o.has(k) && o.get(k).isJsonPrimitive() ? o.get(k).getAsString() : "";
@@ -765,6 +1563,64 @@ public final class RegionGuard {
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    /** A list of text ({@code days}); none when absent. */
+    private static List<String> strings(JsonObject o, String k) {
+        List<String> out = new ArrayList<>();
+        if (o.has(k) && !o.get(k).isJsonNull()) {
+            if (o.getAsJsonArray(k).size() > 7) {
+                throw new IllegalArgumentException("too many " + k);
+            }
+            for (JsonElement e : o.getAsJsonArray(k)) {
+                out.add(cut(e.getAsString().strip().toLowerCase(Locale.ROOT), 8));
+            }
+        }
+        return out;
+    }
+
+    /** A whole number that must be there. */
+    private static int need(JsonObject o, String k) {
+        if (!o.has(k) || !o.get(k).isJsonPrimitive() || !o.get(k).getAsJsonPrimitive().isNumber()) {
+            throw new IllegalArgumentException("no " + k);
+        }
+        double d = o.get(k).getAsDouble();
+        if (d != Math.rint(d) || Math.abs(d) > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException(k + " is not a whole number");
+        }
+        return (int) d;
+    }
+
+    /** True or false that must be there. */
+    private static boolean flag(JsonObject o, String k) {
+        if (!o.has(k) || !o.get(k).isJsonPrimitive() || !o.get(k).getAsJsonPrimitive().isBoolean()) {
+            throw new IllegalArgumentException("no " + k);
+        }
+        return o.get(k).getAsBoolean();
+    }
+
+    /** A value as Region Guard's commands take it: text or a number as written, true and false as on and off; "" when absent. */
+    private static String value(JsonObject o, String k) {
+        if (!o.has(k) || !o.get(k).isJsonPrimitive()) {
+            return "";
+        }
+        return o.get(k).getAsJsonPrimitive().isBoolean() ? onOff(o.get(k).getAsBoolean()) : o.get(k).getAsString().strip();
+    }
+
+    /** As {@link #value}, but it must be there (an empty text is a value; a missing field never is: audit). */
+    private static String given(JsonObject o, String k) {
+        if (!o.has(k) || !o.get(k).isJsonPrimitive()) {
+            throw new IllegalArgumentException("no " + k);
+        }
+        return value(o, k);
+    }
+
+    private static String cut(String s, int max) {
+        return s.length() > max ? s.substring(0, max) + "…" : s;
+    }
+
+    private static String onOff(boolean on) {
+        return on ? "on" : "off";
     }
 
     private static long orZero(@Nullable Long v) {

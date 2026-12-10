@@ -3457,3 +3457,237 @@ Cause: the staff screen builds each tab's text boxes when it changes tab, and TU
 2. Back on RULES, pick a rule, then TUTORIAL again: no title or text box shows.
 3. On TUTORIAL, click where the boxes used to be and type: nothing is typed, and RULES afterwards shows the rules unchanged.
 4. In the setup guide, the Tutorials page shows no rules boxes either.
+
+## 2026-12-10: the staff panel's arenas, the game server's part (SU-186)
+
+Built against BSP Region Guard 0.11.1 (api 13, as 0.11.0) and BSP-Core 1.31.0 (`BspRaidKits` VERSION 2). This is only the game server's part: the reads, the snapshot fields and the live feed. The panel's ARENAS tab (SU-190 onwards) is not built yet, so nothing here can be seen on the panel.
+
+**GameTests** (`WebArenasGameTests`, against the real Region Guard and BSP-Core in the test server; the whole suite 388/388, twice):
+- `every_rank_reads_the_arenas_whole_and_one_arena_live`: `arenas_list` for Moderators, Admins and Owners (head, five loot tiers, profiles, zone, the arena whole with every part, `null` for what is not set); `arena_get`; `arena_live`; `arena_choices`; `arenas_upcoming`; an arena that is gone and a world not loaded say so.
+- `the_snapshot_summarises_arenas_and_a_change_is_sent_at_once`: `arenas`, `arenasApi`, `rkV`, `arenasCtl`, the arena's summary in `arenaList` (not the arena whole); a setting changed in game moves `arenasAt` and the watch sends a snapshot once; a start time 90 minutes ahead shows as the summary's `nextStart` and in `arenasNext`.
+- `arena_events_reach_the_feed_signed`: a sign-up, a death with no killer, an announcement, an end with its places and a raider's exit each go to the feed, signed, with their fields; a sign-up and an end move `arenasAt`; nothing goes while the panel is off on the server.
+- `raid_kit_events_reach_the_feed_and_heard_changes_only_move_rkAt`: a purchase, a staff cancel and a change made here are sent; a change heard from another server moves `rkAt` but is not sent; the base slots changed here are sent; the snapshot's `rkAt`.
+- `older_versions_read_without_controls_and_none_says_so`: as Region Guard api 12, read only (no controls, no next starts, `arenas_upcoming` refused); as BSP-Core 1.30.0, read only; without Region Guard every arena action says so and the snapshot carries no arenas.
+
+**On the network (untested: needs Region Guard 0.11.0 and BSP-Core 1.31.0 on a real server, and the panel's tab, SU-190):**
+1. With the panel on and an arena on a server, run a battle in game: the snapshot's `arenaList` shows it running with the time left (the panel's log or `/su status` shows snapshots going).
+2. Sign up for a raid, die in a battle, extract: one `arena` line each on the web channel (Redis `MONITOR` or the panel's log once SU-190 reads them).
+3. Buy a raid kit at a Raid Kit Shop: one `raidkit` line from that server only.
+4. Change an arena's setting in game (ARENA SETTINGS): the server sends a snapshot within a second, with `arenasAt` moved.
+
+## 2026-12-10: arenas on the REGIONS side (SU-195; D920 to D926)
+
+The game server sends each region's shape and an arena's battle summary (Region Guard api 12); the panel draws arenas as their own kind, in their shape, with the battle on the cards and in the editor. Set BR (`tools/preview/arenas_regions_br.html`) is the look.
+
+**Tests:**
+- GameTest `WebArenasGameTests.an_arena_region_lists_its_shape_and_battle_and_keeps_its_kind`: a circle arena reads `type` arena, `shape` circle and its `arena` summary; other regions are boxes with no summary; a save that changes an arena's kind is refused whole with the ARENAS wording, and a name change saves; as api 11 no shape or summary is sent. The whole suite 389/389.
+- JUnit `RegionsTest.an_arena_comes_with_its_shape_and_battle_and_keeps_its_kind`: the demo's two arenas pass through with shape and summary, the tile counts them, and the panel refuses an arena's kind change before sending anything. 227/227.
+- Browser (`--demo`, 1400 px): Stormfall's tile and page (the Arena chip, "hexagon, radius 60", "circle, radius 42", "battle 3:12 · 9 of 12 left"), both arenas' editors (Kind fixed, the shape line, the ARENA block). No console errors. The outlines on BlueMap could not be seen (no BlueMap folder for the demo); the outline and dash points were checked in Node (hexagon corners at the middle of the east and west sides).
+
+**Untested (needs a server with Region Guard 0.10.0 or newer and BlueMap, and the panel built with SU-195):**
+1. On the Map tab, an arena on a server shows in orange in its circle or hexagon, not a box.
+2. Start a battle in that arena: within a few seconds its outline turns dashed; when it ends, solid again.
+3. Choose the arena (its row or outline): it is drawn at its real heights in its shape; the card shows Shape, the battle and the terrain.
+4. In WORLDS, try to save another kind for the arena: there is no kind picker (Kind reads Arena). Change its name or a flag: it saves.
+5. OPEN IN ARENAS and ARENAS › are not there yet: they come with the panel's ARENAS tab (SU-190).
+
+## 2026-12-10: the no-totem server rule on WORLDS (SU-196; D925)
+
+The game server says in `regions_list` whether BSP-Core allows no totem anywhere on it; the panel shows a red "No totems" chip on that server's tile and page, and a SERVER RULE card on each world default's page.
+
+**Tests:** the GameTest `WebArenasGameTests.an_arena_region_lists_its_shape_and_battle_and_keeps_its_kind` checks `noTotem` equals BSP-Core's own answer (389/389). JUnit: the demo's Stormfall carries the chip and the page its rule; a server without the rule has no chip (228/228). Browser (`--demo`): the chip on Stormfall's tile and page head, the card at the top of its world default's editor.
+
+**Untested on the network (needs BSP-Core 1.31.0 with `restrictions.noTotemServers` naming a server):**
+1. WORLDS: that server's tile shows "No totems"; others do not.
+2. Its page shows the chip beside its name; GLOBAL SETTINGS on any of its worlds shows the SERVER RULE card, with nothing to change on it.
+3. Take the server out of `restrictions.noTotemServers` and restart it: within a minute (REFRESH at once) the chip and card are gone.
+
+## 2026-12-10: the staff panel's arena controls, the game server's part (SU-187; D895, D899, D903, D905 to D907)
+
+The game servers take the panel's changes to arenas: `arena_set` (an arena's settings, in order, with the version read), `arena_make`, `arena_start`, `arena_stop`, `arena_regrow`, `arena_crashed`, `arena_signup` and `arena_signup_cancel`. Admins and Owners only; Region Guard 0.11.0 and BSP-Core 1.31.0 on that server. The panel has no screen for them yet (SU-190 onwards), so nothing here can be pressed.
+
+**Tests:** five GameTests in `WebArenasGameTests`, against the real Region Guard 0.11.1 and BSP-Core 1.31.0 (394/394, the released jars untouched):
+- `an_admin_saves_an_arenas_settings_in_order_logged_once`: ten settings in one save (PvP, shape, login time, combat log, winners' line, sky style, exit, podium spot, a camera, an insurance tier), Region Guard has each, the answer names them in order with the arena's version and the arena whole, one `arena_edit` entry by "Ana_Mod (panel)"; a camera renamed, a tier's chance set, a new seed; a spot moved without a facing keeps the facing it had, even one set earlier in the same save; spots cleared with `null`, a camera and a tier deleted.
+- `a_stale_or_refused_change_stops_the_save_and_shows_the_arena_as_it_is`: an arena changed in game after the page read it saves nothing, says so, answers with the arena as it is now, logs nothing; a refusal in the middle keeps what was saved before, does not try the rest, and is logged with what stopped it; a height without its top, an exit without a spot, a camera looking past straight up and an unknown change are refused; no changes, 201 changes, an arena that is gone.
+- `only_admins_on_new_enough_servers_control_arenas`: every control refused for a Moderator; on Region Guard api 12, on `BspRaidKits` VERSION 1 and without Region Guard each says what is needed; nothing changed, nothing logged.
+- `a_region_is_made_an_arena_started_stopped_and_regenerated`: + ARENA on a stale version makes nothing; on the right one makes the arena, logged as `arena_create`; not twice; not from a region that is not there; START for 0 seconds refused, for 90 seconds starts (Region Guard: "battle started for 1:30 with 0 fighters"), logged as `arena_run`; a second START is Region Guard's refusal; STOP ends it, a second STOP says none is running; REGENERATE from a profile that is not there is Region Guard's refusal, not logged.
+- `an_extraction_arenas_raid_settings_points_pins_and_sign_ups`: MODE to extraction, the raid minimum, auto start off, an Extraction Chest and a secret door; a point moved, a door's place changed, a point deleted; a point outside the arena refused; a pin added, turned, given a guard, deleted; SIGN UP for a player not online, CANCEL for one not signed up and CRASHED for one who did not log out answer as Region Guard does and are not logged; a player named by anything but a UUID.
+
+**Not covered by a test (the test server has no real players and no terrain profiles):** a sign-up, a cancel and CRASHED that succeed, with their log lines; REGENERATE that grows; START in an extraction arena with raiders signed up; a battle with fighters.
+
+**Untested in game and on the network (all of it; these wait for the ARENAS tab, SU-190 onwards, to press them from):**
+1. As an Admin, change an arena's PvP, shape and login time from its page: the arena in game has them, `/rg arena` shows them, and the Action log shows one "Arena edits" entry by "<you> (panel)".
+2. Change the same arena in game, then save from a page opened before: nothing saves, the gold line says it was changed in game, and the page shows it as it is.
+3. Set the exit and a podium spot from the map with a typed height: stand there in game to check the place and the facing; clear them again.
+4. START a battle for 60 seconds with two players inside, then STOP: both are told as in game; the Action log shows the start and the stop under "Arena starts, stops and sign-ups".
+5. In an extraction arena, SIGN UP a player who is online there, then CANCEL: they are told as `/rg arena raid ... signup` tells them; a player on another server is refused with "That player isn't on this server.".
+6. REGENERATE an arena with a terrain profile: it regrows as in game.
+7. As a Moderator (once the panel has the keys): each key is greyed "Admin".
+8. In the staff screen in game (F-key panel, Action log pane): open the list of kinds and scroll to the end: every kind has a label, the three arena ones last, and choosing one filters the list. Before this change, opening that list on a client from 0.27.0 on may have failed: say if it ever did.
+
+## 2026-12-10: arena schedules, terrain profiles, loot tiers and raid stashes, the game server's part (SU-188; D896, D898, D904, D908, D912)
+
+The game servers take the rest of what the ARENAS tab changes: a schedule's start times, warnings, reach and minimum (changes of `arena_set`), the server's terrain profiles and loot tiers (`arena_profile`, `arena_loot_tier`), and a player's raid stash (`arena_stash` to read; `arena_stash_add`, `arena_stash_remove`, `arena_stash_clear`). The panel has no screen for them yet (SU-192, SU-193), so nothing here can be pressed.
+
+**Tests:** three GameTests in `WebArenasGameTests`, against the real Region Guard 0.11.1 and BSP-Core 1.31.0 (397/397, twice; the released jars untouched):
+- `an_arenas_schedule_is_changed_in_a_save`: two start times (one on two days for ten minutes, one every day at the arena's own length), the warnings, the reach and the minimum in one save, named in order and logged once; a start time changed and every warning off; a time that is not one ("25:99") is Region Guard's refusal and stops the save; warnings without their minutes refused; 96 start times (every 15 minutes through a day) in one save; 201 changes refused.
+- `terrain_profiles_and_loot_tiers_belong_to_the_server`: a Moderator makes no profile; an Admin makes one with no world named, the answer carrying the server's profiles and loot tiers; making it twice is Region Guard's refusal, not logged; a setting (`biome add minecraft:savanna`), a refused setting, a copy with the same settings, an unknown change, no profile named, both deleted; a loot tier renamed and a refused name. The profiles are deleted and the tier's name put back.
+- `a_raid_stash_is_read_given_back_removed_and_cleared`: every rank reads a player's stash and record; a Moderator's add, remove and clear refused; 100 diamonds given back as two stacks to a player who is not online; an item with its tags; a remove naming another stack's hash, or the right item with another count, removes nothing and answers with the stash as it is; the right one removes it and carries what UNDO sends back, which puts the same stack back; an unknown item, a count of none, unreadable tags, a player not named by id; CLEAR; an older server reads a stash and changes none.
+
+**Not covered by a test:** a profile's random structures (`op` `structures`: it is passed on as the other profile changes are); a stash filled by a real raid.
+
+**Untested in game and on the network (all of it; these wait for SCHEDULE, SU-192, and RAID KITS and a player's RAIDS section, SU-193):**
+1. SCHEDULE: add a start a few minutes ahead with the 1-minute warning and reach "network": the warning and the start are announced as when set in game, on every server; the board's timeline shows it.
+2. REPEAT every 30 minutes between two times on two days: `/rg arena` in game shows each start; delete one from the list.
+3. Change a start in game while the page is open, then save from the page: nothing saves and the page shows it as it is.
+4. Terrain profiles on one server: make one, change a setting, copy it, delete the copy; the files in that server's `config/bsp_region_guard/arena_profiles/` match, and another server's profiles are untouched (D904).
+5. A loot tier's name and chest kind on one server: the LOOT TIERS screen in game shows them.
+6. A player's RAIDS section after a raid they got out of: the stash matches the Raid Stash block in game, the record counts the raid.
+7. GIVE BACK an item while the player is offline, then have them open their stash: it is there. Remove a stack, UNDO within a minute: it is back.
+8. Have the player take a stack out in game while the page shows it, then REMOVE that stack from the page: refused, and the page shows the stash as it is.
+9. CLEAR a stash (two presses): empty in game; the Action log shows "raid stash clear <name> (<n> stacks)" under Commands.
+
+## 2026-12-10: raid kits, packs, the base slots and a player's waiting gear, the game server's part (SU-189; D896 to D898, D903, D913)
+
+The game servers answer the panel's RAID KITS page and a player's RAIDS section through BSP-Core 1.31.0: `raidkit_list`, `raidkit_waiting`, the kit changes (`raidkit_create`, `raidkit_set`, `raidkit_items`, `raidkit_icon`, `raidkit_enable`, `raidkit_delete`), the pack changes (`raidpack_create`, `raidpack_set`, `raidpack_enable`, `raidpack_delete`), `raidkit_base_slots`, `raidkit_cancel` and `raidkit_give`. The panel has no screen for them yet (SU-193), so nothing here can be pressed.
+
+**Tests:** four GameTests in `WebRaidKitsGameTests`, against the real BSP-Core 1.31.0 (401/401, twice; the released jars untouched):
+- `every_rank_reads_raid_kits_and_an_admin_makes_fills_and_deletes_one`: every rank reads the kits, packs and settings with BSP-Core's limits; an Admin makes a kit (off, empty), logged once; an id in use and an id that is not one; its price; a change naming an old stamp refused with the kit as it is now; a currency and a field that are not ones; a change without a stamp; an empty kit not switched on; two stacks set; a stack of none and an unknown item each named by their slot with the kit keeping its items; the icon set, not cleared by a missing field, cleared with null; switched on by an Owner; a stale delete deletes nothing; deleted; a kit that is gone.
+- `packs_and_the_base_slots_are_changed_with_their_stamps`: a pack made (off, 27 slots), its slots, an old stamp refused with the pack as it is, slots below 14, a field a pack does not have, switched on, an id shared with kits, deleted; the base slots set for the network, an old stamp refused with the settings as they are, more than 64, -1 back to each server's config. The base slots are put back.
+- `a_players_waiting_gear_is_read_given_and_cancelled`: a Moderator and an Admin read a player's gear (none); an empty kit is not given; a kit given free to a player who is not online, the answer carrying their gear, logged; a gift naming an old stamp refused with the gear as it is; a pack given beside it; a cancel that does not say refund or not is refused; an old stamp cancels nothing; CANCEL AND REFUND of a gift pays nothing back; nothing waiting; CANCEL, NO REFUND of the pack; a player not named by id, a part that is neither, a gift of nothing, a kit that is not there, a cancel without a stamp.
+- `only_admins_change_raid_kits_and_an_older_bsp_core_says_so`: each of the thirteen changes refused for a Moderator with nothing changed or logged; on `BspRaidKits` VERSION 1 and without BSP-Core every action says what is needed.
+
+**Not covered by a test (the test server has no network storage, no bank and no real players):** a refund that pays pieces or coins back (bought gear); a gift that replaces bought gear and pays it back; gear read from the network's database (`fresh` true); the `busy`, `loading` and `network` refusals; a kit with items from a mod the server lacks.
+
+**Untested in game and on the network (all of it; these wait for RAID KITS and a player's RAIDS section, SU-193):**
+1. RAID KITS: make a kit, fill it from the item browser, price it, switch it on: a Raid Kit Shop in game shows it at once on every server.
+2. Change the same kit in the in-game KITS tab's raid kits while the page is open, then save from the page: refused, with the gold line and the kit as it is.
+3. Make a pack, set its slots and price, switch it on; change the base slots: the shop's text and Region Guard's gates follow on every server; -1 puts each server back on its config.
+4. A player buys a kit and a pack in game: their RAIDS section shows both with what was paid. CANCEL AND REFUND the kit: the pieces are back in their bank (coins: in hand when they are online on that server, else at next login) and they are told in chat.
+5. CANCEL, NO REFUND the pack (two presses): gone, nothing paid.
+6. Give a kit to a player who has bought another: the bought one is paid back and replaced; they are told.
+7. Do 4 to 6 for a player who is on another server, and for one who is offline.
+8. The Action log, in game and on the panel, lists each of these under "Raid kits and packs" by "<you> (panel)".
+
+## 2026-12-10: the staff panel's ARENAS tab: the board, an arena's page, the live feed (SU-190; D895 to D919, set BQ R1, R2, R7, R8)
+
+The panel has an ARENAS tab: the board (the next starts, running arenas, quiet ones, the live feed) and an arena's page (its map, its settings as they are, LIVE). START, STOP, CRASHED and the sign-ups work from it; the settings' own keys, SCHEDULE, RAID KITS and + ARENA are the next tasks.
+
+**Tests:** JUnit `ArenasTest`, eight tests (236/236 for the panel): every rank reads the board, with who is in each arena read once a minute and shared, and one server read again when its arenas change; a running raid shows its raiders; an arena is read whole and its live part is shared by everyone watching; the feed says each of sixteen kinds of event in plain words, newest first, drops a repeat and an unknown event, cleans and cuts names, keeps 500, and gives one arena's own lines; only events signed with the action key, under their own server's name and not old, are taken; only Admins and Owners start and stop, a time and an id that are not ones are never sent, an older server is read only; sign-ups are for players on the arena's own server and CRASHED names a player; each live tick carries every server's arenas, at most 64, only the fields the panel knows.
+
+**Seen in the browser (`--demo`, a test jar; the released 0.13.0 jar untouched), at 1500 and 1400 px and at 375 px, no errors in the console but the demo's missing map:**
+- The board: the 12-hour line with starts laid in free rows; an event's card (Frozen Quarry: "Announced to the server at 10, 5 and 1 min and at the start; at least 4 players"); running cards counting down each second; quiet rows with "regrowing 94%", "next 02:33 (in 47 m)" and the older server's "read only: needs Region Guard 0.11.0 and BSP-Core 1.31.0"; the live feed filling as events arrive.
+- STOP: the first press reads "SURE? STOP" and goes back after 3 seconds; two presses stop the battle, the card leaves RUNNING at once and stays gone at the next live tick, the feed says "Stopped by staff". START on a quiet row starts it with one press.
+- An arena's page on the plain grid: the dashed outline (a circle, a hexagon) fitted between the windows, EXIT, the podium, cameras, pins and raid points (the one that did not fit in red); the settings window's pages, struck through where they do not apply; LIVE with raiders and their states, CRASHED, SIGN UP from the players on that server, CANCEL, the raid points' states, and the arena's own feed.
+- WORLDS' ARENAS › opens the arena's page.
+- A phone: the board stacked with NEXT UP as a row, FEED behind its key; an arena's page with the bottom sheet (LIVE, then the settings pages) ending above the tab bar.
+
+**Not seen:** the arena's page on BlueMap (the demo has no map folder): the frame, the outline and the marks are written as the MAP tab's are, but were not looked at. Windows are moved by their strip and folded; they are not sized, and where they were put is not kept.
+
+**Untested on the network (all of it):**
+1. ARENAS with the servers on mod 0.30.0, Region Guard 0.11.1 and BSP-Core 1.31.0: every arena is on the board; a server on older versions is greyed, read only.
+2. Start a battle in game: within a few seconds its card is under RUNNING, counting down in step with the game; the feed says "Battle started: N fighters, m:ss". Kill someone: "X was killed by Y", and their head on the card goes grey.
+3. START from a quiet row as an Admin, STOP with two presses: both happen in game; the panel's log and the game's Action log each have a line.
+4. As a Moderator: START and STOP are greyed "Admin"; everything reads.
+5. An arena's page where BlueMap draws the world: the map opens on the arena from above with its outline and marks; where it does not, the grid and the line saying so.
+6. An extraction arena: SIGN UP a player on that server, CANCEL them; a player on another server is not offered. During a raid, a raider who logs out shows "away" with CRASHED.
+7. Set a start time in game a few minutes ahead: it appears on the 12-hour line, its card says who is told; the announcement lines arrive in the feed.
+8. Change a setting in game while its arena's page is open: the page's values follow within a few seconds.
+9. Restart the panel: the feed starts empty (it is kept in memory only, D902).
+
+## 2026-12-10: the staff panel's ARENAS settings pages, spot picking, the planner and + ARENA (SU-191; D899, D900, D904, D906, D911; set BQ R2 to R4)
+
+An arena's page changes its settings: each page has its keys, a spot is picked on the map, the PLAN page places pins and raid points, TERRAIN holds the server's profiles and loot tiers, and + ARENA on the board makes a region an arena. SCHEDULE and RAID KITS are the next tasks.
+
+**Tests:** JUnit `ArenasTest`, two more (238/238 for the panel): a save is for Admins and Owners, a change the panel does not understand (an unknown kind, a nested value, a spot that is not numbers, an odd field name, too long a list) is never sent, a good save goes whole with the version read, text cleaned and a spot's own numbers only, and answers with the arena as it is now; an old version saves nothing and brings the arena back; a refusal part way keeps what was saved before. REGENERATE, + ARENA (the region named by `region`, not on an older server), the planner's choices (kept five minutes), a server's terrain profile and a loot tier, each with its line for the panel's log.
+
+**Seen in the browser (`--demo`, a test jar; the released 0.13.0 jar untouched), at 1500 px:**
+- BATTLE: login time, PvP and the top typed: three gold boxes, "3 changes not saved", SAVE: "Saved ash_pit: login_time, pvp, height.", the version moved, nothing left waiting.
+- PICK ON MAP for the exit: the window folds, a gold line says what is picked; a press on the grid opens the spot's card with its x and z; the height typed, SAVE: the EXIT mark is on the map and the line reads its place.
+- A save after the arena changed elsewhere: nothing saved, the gold line "Changed in game since you read it: here it is as it is now.", the boxes showing the new values.
+- CAMERAS + CAMERA by a press and a height; INSURE + TIER; TERRAIN a profile switched off; PLAN + PIN by a press, its card (turn, loot tier, only in profile, MOVE ON MAP, DELETE, guards).
+- + ARENA: the servers with the controls (the older one is not offered), Stormfall's plain regions, MAKE AN ARENA opens the new arena's page.
+
+**Not seen:** all of it on BlueMap (the demo has no map folder); there a spot is the middle of the view under a cross, with USE THIS PLACE. On a phone the keys are in the bottom sheet; not looked at this time. Markers are not dragged: a pin or a point is moved by MOVE ON MAP and a new press.
+
+**Untested on the network (all of it):**
+1. BATTLE: change the login time and switch combat log off, SAVE: `/rg arena` in game shows them; the Action log has one "Arena edits" line by "<you> (panel)".
+2. Change the same arena in game, then SAVE from a page opened before: nothing saves, the gold line shows, the boxes show the game's values.
+3. PICK ON MAP for the exit, type the height and East: stand at the spot in game and check the place and where you face. CLEAR (two presses) clears it.
+4. Change the shape while a battle runs: Region Guard's refusal is shown, and nothing else of that save after it is saved.
+5. CAMERAS: + CAMERA at a spot looking down; view it from an Arena Viewer in game. Rename it, delete it.
+6. INSURE: add a tier, set its chance and price, delete it: the Insurance Stand in game follows.
+7. TERRAIN: tick a profile, REROLL, REGENERATE from it (two presses): the arena regrows as in game.
+8. This server's profiles: make one, SET `hills rolling`, COPY, DELETE; another server's list is unchanged (D904). A loot tier's name and chest kind.
+9. PLAN in an extraction arena: + PIN, + EXTRACT, + GATEWAY, + SECRET DOOR by presses on the map; REGENERATE; each is where it was put, and one that did not fit is red with its reason.
+10. EXTRACT: the fewest and most raiders, auto start every 30 minutes, exits opening after 60 seconds one by one.
+11. MODE (two presses) on an idle arena: it becomes an extraction arena, and the pages that do not apply are struck through.
+12. + ARENA on a plain region: it is an arena with its corners kept, and opens.
+13. As a Moderator: every key and box is greyed, with "Changing an arena is for Admins and Owners."
+
+## 2026-12-10: the staff panel's ARENAS SCHEDULE and the network's 7 days (SU-192; D908 to D910; set BQ R5)
+
+An arena's SCHEDULE page sets its weekly start times, REPEAT adds many at once, and ANNOUNCE says who is told; SCHEDULE on the board lists the next 7 days across the network.
+
+**Tests:** JUnit `ArenasTest`, one more (239/239 for the panel): every rank reads the next 7 days from one server whose versions have schedules, earliest first, kept a minute and read again when asked or after a save; two start times, the warnings, who is told and the fewest players go in one save and the answer's arena has them, the log naming each kind of change once; a time that is not one is the game server's refusal; the times are deleted again.
+
+**Seen in the browser (`--demo`, a test jar; the released 0.13.0 jar untouched), at 1500 px:**
+- The board's SCHEDULE key: the next 7 days by day (43 starts in the demo), each with its time, arena, server and kind; one opens its arena on the SCHEDULE page.
+- The SCHEDULE page 1000 px wide over the map: the week with a block for each start on each of its days, "11 of 200 start times", the list with EDIT and DELETE.
+- A new start at 20:15 on Wednesday for 10 minutes: "3. 20:15 · Wed · 10 min" in the list and a block on Wednesday.
+- REPEAT every 30 minutes from 18:00 to 21:30 on Friday and Saturday: "adds 8 start times (11 of 200)", sixteen dashed blocks on the week, ADD 8 TIMES saves them in one save.
+- A warning chip pressed changes the warnings at once.
+
+**Not seen:** SCHEDULE on a phone (it is in the bottom sheet, the week scrolling sideways). A block's place within its hour was put right after the look (a start late in an hour sat on the next hour's line); that fix was not looked at again.
+
+**Untested on the network (all of it):**
+1. Add a start a few minutes ahead with the 1-minute warning, told to the network: the warning and "starting now" are announced on every server, the arena starts, and the board's line shows it beforehand.
+2. A start with fewer players than the fewest set: skipped, as in game.
+3. REPEAT every 15 minutes through a whole day on one day: 96 times in one save; `/rg arena` in game lists them. A REPEAT that would pass 200 cannot be added (the count turns red).
+4. EDIT a start's time and days; DELETE one (two presses).
+5. Change a start in game while the page is open, then add one from the page: nothing saves, the gold line shows, the list shows the game's.
+6. SCHEDULE on the board with arenas on several servers: every server's starts of the next 7 days are there, in the network's zone, whichever server answered; an arena told to "nobody" is left out (Region Guard's rule).
+
+## 2026-12-10: the staff panel's raid kit desk, the panel's server side only (SU-193, first half; D896 to D898, D905, D912, D913)
+
+The panel can read and change raid kits, packs, the base slots, a player's waiting gear and a player's stash on each server, through its own routes (`/api/raidkits/list`, `/player`, `/kit`, `/pack`, `/slots`, `/gear`, `/stash`). **There is no page for them yet**: the RAID KITS page and a player's RAIDS section are the second half of SU-193, so nothing here can be pressed or seen.
+
+**Tests:** JUnit `RaidKitsTest`, three tests (242/242 for the panel): every rank reads the raid kits from one server with the staff tools (never an older one), kept a minute; an Admin makes, fills, prices, switches on and deletes a kit, each a line for the log; a bad id, an unknown change, a change without its stamp and rows that are not rows are never sent; an old stamp brings the kit back as it is; a refused item is named by its row. Packs and the base slots the same. A player's RAIDS section has their waiting gear (asked of the server they are on) and their stash on each server, an older server's marked read only; a gift; a cancel that does not say refund or not is refused; CANCEL AND REFUND of a bought kit pays back; GIVE BACK, a remove of a stack that is not as shown, a remove with its UNDO, CLEAR; an older or absent server's stash is not changed.
+
+**Untested:** in a browser and on the network, all of it.
+
+## 2026-12-10: the staff panel's RAID KITS page and a player's RAIDS section (SU-193, second half; D896 to D898, D911 to D913; set BP S4, S5)
+
+RAID KITS opens from the ARENAS board; a player's card has a RAIDS section. Both use the desk of the first half (JUnit 242/242, unchanged: these are pages only).
+
+**Seen in the browser (`--demo`, a test jar; the released 0.13.0 jar untouched), at 1500 px:**
+- The board's head has FEED, SCHEDULE, RAID KITS and + ARENA. RAID KITS: "the network's, read through Frostwarf", the base slots, three kits and two packs side by side.
+- A kit made ("Made, off and empty."), two stacks added by item id and saved, its price set to 300, switched on; the base slots set to 12 "on every server, set for the network".
+- The search for "Mossy" opens Mossy_Fen's card with RAIDS shown: nothing waiting; a kit given ("Given: it waits for their next raid."); CANCEL… opens CANCEL AND REFUND and CANCEL, NO REFUND; the gift cancelled ("Cancelled. Nothing was paid back."); 100 diamonds given back to the Frostwarf stash as two stacks; a stack removed on a second press, UNDO THE REMOVAL puts it back; BSP-Spawn's stash marked read only.
+
+**Not seen:** a refund that pays back in the page (the demo's gift is free; the desk's test covers a bought kit); a stale change's line; packs' keys; CLEAR; a phone; a Moderator's greyed keys.
+
+**Departs from the plan:** a kit's items are edited by item id here (a stack added with its id and count, taken out with ×), not with the KITS tab's item browser (D897); a stack's data is kept as saved but cannot be typed. GIVE BACK takes an item id and a count, with no data.
+
+**Untested on the network (all of it):**
+1. RAID KITS: make a kit, add stacks, price it, switch it on: a Raid Kit Shop in game shows it on every server. Change it in game, then change it on the page: refused, and the page shows it as it is.
+2. A pack: its slots and price, switched on. The base slots set for the network: the shop's text follows on every server; USE EACH SERVER'S CONFIG puts it back.
+3. A player buys a kit and a pack in game: RAIDS on their card shows both with what was paid. CANCEL AND REFUND the kit: the pieces are back; CANCEL, NO REFUND (two presses) the pack: gone, nothing paid.
+4. A gift to a player who has bought another: the bought one is paid back and replaced; they are told in game.
+5. After a raid they got out of: the stash on that server matches their Raid Stash block; the record counts it.
+6. GIVE BACK an item while they are offline; remove a stack and UNDO within a minute; remove a stack they took out in game meanwhile: refused, the stash shown as it is; CLEAR (two presses).
+7. As a Moderator: everything reads, every key is greyed.
+
+## 2026-12-10: the audit of the arenas work and the release of mod 0.30.0 and panel 0.14.0 (SU-194)
+
+Two read-only reviews, one of the mod's arena and raid kit actions and one of the panel's desks and pages. Permission checks, exception paths and "no log entry on a refusal" came back clean on both sides; 21 defects were found and fixed.
+
+**The mod (8):** GIVE BACK made up to 6400 stacks each with a copy of the item's data (now at most 100 stacks, and an undo is one stack); a profile's structure deleted without saying which took the first; a pin's edit and a loot tier's edit without a value were read as "clear"; a raid kit's icon sent as an empty object cleared it (only null does); an unknown change's name and an error's text reached the Action Log whole (now cut); more than four warnings or seven days made an unbounded line; a player's gear answer could be left unanswered if reading it again failed.
+
+**The panel (13):** RAID KITS redrew itself over whatever tab was open after a late answer; the + ARENA and 7-day cards vanished at the next live tick; CANCEL, NO REFUND could never be confirmed; the week showed no blocks (a line lost to a comment after the last look); a save's answer landed on whichever arena was open by then; an armed DELETE or a half-typed start time followed to another arena; a map of failed looks grew with every id asked; a busy panel blanked an arena's LIVE for 20 seconds; numbers were signed without a whole-and-range check; an emptied price box saved a price of 0; a missing part of an answer left the page blank; the board's one-second timer ran on after leaving.
+
+**Tests:** GameTests 401/401 with seven new checks for the mod's fixes; JUnit 242/242. In the demo after the fixes: the 7-day card stays through live ticks, the week shows its 14 blocks, an emptied price keeps 1200, a late answer no longer draws over Players, CANCEL, NO REFUND arms and confirms.
+
+**Found by the full build, fixed:** the lang check refuses a label key made by joining text, so the Action log pane's kind labels are a literal list again, one for each of the 36 kinds, with a lookup that cannot run past its end.
+
+**Still never seen, and untested in game and on the network (everything from SU-186 to SU-196):** an arena's page on BlueMap; the settings keys, SCHEDULE and RAID KITS on a phone; a Moderator's greyed keys; the in-game Action log pane's kinds list. The dated sections above hold the step-by-step checks.

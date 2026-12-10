@@ -1459,6 +1459,12 @@ KEYS["gui.bsp_server_utilities.panel.log.kind.kit_on"] = "Kits turned on"
 KEYS["gui.bsp_server_utilities.panel.log.kind.kit_off"] = "Kits turned off"
 KEYS["gui.bsp_server_utilities.panel.log.kind.kit_give"] = "Kits given"
 KEYS["gui.bsp_server_utilities.panel.log.kind.kit_reset"] = "Kit records reset"
+# arenas changed and run from the staff web panel (SU-187, D903)
+KEYS["gui.bsp_server_utilities.panel.log.kind.arena_create"] = "Arenas made"
+KEYS["gui.bsp_server_utilities.panel.log.kind.arena_edit"] = "Arena edits"
+KEYS["gui.bsp_server_utilities.panel.log.kind.arena_run"] = "Arena starts, stops and sign-ups"
+# raid kits, packs, the base slots and players' raid gear changed from the staff web panel (SU-189, D903)
+KEYS["gui.bsp_server_utilities.panel.log.kind.raid_kit"] = "Raid kits and packs"
 KEYS["message.bsp_server_utilities.lag.sample_started"] = "Sampling %s for %s s."
 KEYS["message.bsp_server_utilities.lag.sample_running"] = "A sample is already running on %s, started by %s, %s s left. One sample runs on a server at a time."
 KEYS["message.bsp_server_utilities.lag.sample_stopped"] = "The sample on %s stopped after %s s, with what it had."

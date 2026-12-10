@@ -976,6 +976,136 @@ public final class BspCore {
         }
     }
 
+    // ------------------------------------------------------------------ the no-totem server rule (SU-196, D925)
+
+    /**
+     * Whether BSP-Core allows no Shatter Totem placement anywhere on this server ({@code BspZones.isNoTotemServer()},
+     * its {@code restrictions.noTotemServers}); null without BSP-Core or with one older than the rule.
+     */
+    @org.jetbrains.annotations.Nullable
+    public static Boolean noTotemServer() {
+        if (!isLoaded()) {
+            return null;
+        }
+        try {
+            return com.mrgregles.bsp_core.api.BspZones.isNoTotemServer();
+        } catch (LinkageError | RuntimeException e) {
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------ raid kits (BspRaidKits, for the panel's ARENAS tab, SU-186)
+
+    private static int raidKitsVersion = Integer.MIN_VALUE;
+    @org.jetbrains.annotations.Nullable
+    private static Integer raidKitsForTests;
+    private static boolean raidKitsHooked;
+
+    /**
+     * {@code BspRaidKits.VERSION} of the BSP-Core loaded (1 since 1.30.0, 2 since 1.31.0 with the staff tools), 0 without
+     * it. Read by reflection: a constant would be the one compiled against.
+     */
+    public static int raidKitsVersion() {
+        if (raidKitsForTests != null) {
+            return raidKitsForTests;
+        }
+        if (raidKitsVersion != Integer.MIN_VALUE) {
+            return raidKitsVersion;
+        }
+        if (!isLoaded()) {
+            return 0; // not kept: asked again once mods are loaded
+        }
+        int v = 0;
+        try {
+            v = Class.forName("com.mrgregles.bsp_core.api.BspRaidKits").getField("VERSION").getInt(null);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            BSPServerUtilities.LOGGER.info("BSP-Core has no raid kits here (1.30.0 or newer): {}", e.toString());
+        }
+        raidKitsVersion = v;
+        return v;
+    }
+
+    /** Tests: as if this {@code BspRaidKits.VERSION} were loaded (null: as installed). */
+    public static void raidKitsVersionForTests(@org.jetbrains.annotations.Nullable Integer v) {
+        raidKitsForTests = v;
+    }
+
+    /**
+     * Once, at mod start: BSP-Core's raid kit events go to {@code then} as an event name and its fields, for the panel's
+     * live feed (D902): {@code bought} and {@code cancelled} ({@code player}, {@code playerName}, {@code part}, {@code id},
+     * {@code name}, {@code staff}, {@code by}), {@code list} ({@code part}, {@code id}, {@code name}, {@code change},
+     * {@code by}, {@code heard}) and {@code settings} ({@code by}, {@code heard}). Only with {@code VERSION} 2 (the staff
+     * fields and the list events are 1.31.0's); false when not listening.
+     */
+    public static boolean onRaidKits(java.util.function.BiConsumer<String, com.google.gson.JsonObject> then) {
+        if (raidKitsHooked) {
+            return true;
+        }
+        if (raidKitsVersion() < 2) {
+            return false;
+        }
+        try {
+            RaidKitsLive.listen(then);
+            raidKitsHooked = true;
+        } catch (LinkageError | RuntimeException e) {
+            BSPServerUtilities.LOGGER.warn("BSP-Core's raid kit events could not be heard: {}", e.toString()); // never stops the mod loading
+        }
+        return raidKitsHooked;
+    }
+
+    /** BSP-Core's raid kit types, loaded only with {@code BspRaidKits.VERSION} 2. */
+    private static final class RaidKitsLive {
+        private RaidKitsLive() {
+        }
+
+        static void listen(java.util.function.BiConsumer<String, com.google.gson.JsonObject> then) {
+            net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener((com.mrgregles.bsp_core.api.event.RaidKitEvent.Bought e) ->
+                    safely(then, "bought", () -> gear(e, e.isStaff(), e.getBy())));
+            net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener((com.mrgregles.bsp_core.api.event.RaidKitEvent.Cancelled e) ->
+                    safely(then, "cancelled", () -> gear(e, e.isStaff(), e.getBy())));
+            net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener((com.mrgregles.bsp_core.api.event.RaidKitEvent.ListChanged e) ->
+                    safely(then, "list", () -> {
+                        com.google.gson.JsonObject d = new com.google.gson.JsonObject();
+                        d.addProperty("part", e.getPart().name());
+                        d.addProperty("id", e.getId());
+                        d.addProperty("name", e.getName() == null ? "" : e.getName());
+                        d.addProperty("change", e.getChange().name());
+                        d.addProperty("by", e.getBy() == null ? "" : e.getBy());
+                        d.addProperty("heard", e.isHeard());
+                        return d;
+                    }));
+            net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener((com.mrgregles.bsp_core.api.event.RaidKitEvent.SettingsChanged e) ->
+                    safely(then, "settings", () -> {
+                        com.google.gson.JsonObject d = new com.google.gson.JsonObject();
+                        d.addProperty("by", e.getBy() == null ? "" : e.getBy());
+                        d.addProperty("heard", e.isHeard());
+                        return d;
+                    }));
+        }
+
+        private static com.google.gson.JsonObject gear(com.mrgregles.bsp_core.api.event.RaidKitEvent e, boolean staff, String by) {
+            com.google.gson.JsonObject d = new com.google.gson.JsonObject();
+            d.addProperty("player", e.getPlayer() == null ? "" : e.getPlayer().toString());
+            d.addProperty("playerName", RegionGuard.nameOf(e.getServer(), e.getPlayer()));
+            d.addProperty("part", e.getPart().name());
+            d.addProperty("id", e.getId());
+            d.addProperty("name", e.getName() == null ? "" : e.getName());
+            d.addProperty("staff", staff);
+            d.addProperty("by", by == null ? "" : by);
+            return d;
+        }
+
+        /** Nothing thrown here may reach BSP-Core's purchase or change. */
+        private static void safely(java.util.function.BiConsumer<String, com.google.gson.JsonObject> then, String event,
+                                   java.util.function.Supplier<com.google.gson.JsonObject> detail) {
+            try {
+                then.accept(event, detail.get());
+            } catch (LinkageError | RuntimeException x) {
+                BSPServerUtilities.LOGGER.warn("BSP-Server Utilities: a raid kit event did not reach the staff panel: {}", x.toString());
+            }
+        }
+    }
+
     private static boolean stealsHooked;
 
     /**

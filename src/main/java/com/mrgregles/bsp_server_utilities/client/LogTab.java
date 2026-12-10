@@ -28,8 +28,8 @@ final class LogTab {
     private static final int LIST_X = 8, LIST_Y = 22, LIST_W = 110, PANE_X = 126, ROW = 10;
     private static final int SW_TOP = 29, KEY_W = 66, MENU_ROW = 11;
     private static final float TINY = 0.6f, SMALL = 0.7f;
-    /** The kinds in {@code LogEntry.KINDS} order, with their labels. */
-    private static final String[] KIND_KEYS = {"panel.log.kind.cmd", "panel.log.kind.item", "panel.log.kind.mode", "panel.log.kind.give", "panel.log.kind.switch", "panel.log.kind.check", "panel.log.kind.afk", "panel.log.kind.room", "panel.log.kind.mob", "panel.log.kind.drops", "panel.log.kind.bank", "panel.log.kind.bounty", "panel.log.kind.tutorial", "panel.log.kind.chunk_tp", "panel.log.kind.lag_sample", "panel.log.kind.region_edit", "panel.log.kind.region_create", "panel.log.kind.region_remove"};
+    /** The kinds' labels, in {@code LogEntry.KINDS} order: one for every kind (a kind past the end of this list shows the first label, never an error). */
+    private static final String[] KIND_KEYS = {"panel.log.kind.cmd", "panel.log.kind.item", "panel.log.kind.mode", "panel.log.kind.give", "panel.log.kind.switch", "panel.log.kind.check", "panel.log.kind.afk", "panel.log.kind.room", "panel.log.kind.mob", "panel.log.kind.drops", "panel.log.kind.bank", "panel.log.kind.bounty", "panel.log.kind.tutorial", "panel.log.kind.chunk_tp", "panel.log.kind.lag_sample", "panel.log.kind.region_edit", "panel.log.kind.region_create", "panel.log.kind.region_remove", "panel.log.kind.shop_create", "panel.log.kind.shop_edit", "panel.log.kind.shop_copy", "panel.log.kind.shop_delete", "panel.log.kind.shop_on", "panel.log.kind.shop_off", "panel.log.kind.kit_create", "panel.log.kind.kit_edit", "panel.log.kind.kit_copy", "panel.log.kind.kit_delete", "panel.log.kind.kit_on", "panel.log.kind.kit_off", "panel.log.kind.kit_give", "panel.log.kind.kit_reset", "panel.log.kind.arena_create", "panel.log.kind.arena_edit", "panel.log.kind.arena_run", "panel.log.kind.raid_kit"};
 
     private enum Menu { NONE, SERVERS, KINDS }
 
@@ -250,7 +250,7 @@ final class LogTab {
 
     private static String kindKey(String k) {
         int i = LogEntry.KINDS.indexOf(k);
-        return i < 0 ? KIND_KEYS[0] : KIND_KEYS[i];
+        return i >= 0 && i < KIND_KEYS.length ? KIND_KEYS[i] : KIND_KEYS[0];
     }
 
     private void dropKey(GuiGraphics g, int kx, int fy, String label, boolean open, int mx, int my, List<Ui.Hit> hits, Runnable action) {
@@ -284,7 +284,7 @@ final class LogTab {
             labels.add(Tr.t("log.kind_all"));
             for (int i = 0; i < LogEntry.KINDS.size(); i++) {
                 values.add(LogEntry.KINDS.get(i));
-                labels.add(Tr.t(KIND_KEYS[i]));
+                labels.add(Tr.t(kindKey(LogEntry.KINDS.get(i))));
             }
         }
         int fy = y + host.pageH() - 8 - 14, kindX = x + host.pageW() - 8 - KEY_W;

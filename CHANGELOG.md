@@ -2,7 +2,21 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.30.0] - 2026-12-10
+
+The game servers' side of the staff web panel's ARENAS tab (panel 0.14.0): arenas, their schedules, terrain profiles, loot tiers and raid stashes through BSP Region Guard, and raid kits through BSP-Core. Built against BSP-Core 1.31.0 and BSP Region Guard 0.11.1 (both optional; Region Guard 0.11.0 has the same api). Every server moves to BSP-Core 1.31.0 together. A server on Region Guard older than 0.11.0 or BSP-Core older than 1.31.0 has its arenas read only. The network protocol is still 14, so a mixed client and server still connect. Audited before release: a missing field is never read as "clear this", a panel's long text never reaches the Action Log whole, and one GIVE BACK makes at most 100 stacks.
+
+### Added
+- The staff web panel's arenas, the game server's part (SU-186): every BSP Region Guard arena on the server whole, one arena, its live part (for a page that asks every 2 seconds), the planner's choices and the network's upcoming events, for every staff rank. The snapshot carries each arena in a few numbers, this server's starts in the next 24 hours, and when an arena or a raid kit last changed, sending a snapshot at once on a change. Arena events (a start, an end, a death, a sign-up, an extraction, a raider's exit, an announcement) and raid kit purchases, cancels and changes go to the panel's live feed, signed. A server with Region Guard 0.10.0, or with BSP-Core older than 1.31.0, reads its arenas for the panel without the controls.
+- The staff web panel's regions on BSP Region Guard's api 12 (SU-195): `regions_list` says each region's shape (box, or an arena's circle or hexagon) and an arena's battle summary; a region's kind is not changed to or from an arena from the panel (that is the arenas' work).
+- `regions_list` also says whether BSP-Core allows no Shatter Totem placement anywhere on the server (SU-196).
+- The staff web panel's arena controls, the game server's part (SU-187), for Admins and Owners on a server with BSP Region Guard 0.11.0 and BSP-Core 1.31.0: `arena_set` changes an arena's settings (MODE, BATTLE, PODIUM & SKY, CAMERAS, INSURANCE, TERRAIN, the planner's pins and guards, EXTRACTION's settings and raid points) in the order sent, each with the version the page read, stopping at the first refusal and saying what was and was not saved, and always answers with the arena as it is now; `arena_make` makes a region an arena; `arena_start`, `arena_stop`, `arena_regrow`, `arena_crashed`, `arena_signup` and `arena_signup_cancel` answer with Region Guard's own sentence. A spot (exit, podium, camera) is sent as coordinates in the arena's world.
+- Arena schedules, terrain profiles, loot tiers and raid stashes for the staff web panel, the game server's part (SU-188): a schedule's start times, warnings, reach and minimum are changes of `arena_set` (up to 200 in one save, as many as a schedule holds); `arena_profile` and `arena_loot_tier` change the server's own terrain profiles and loot tiers; `arena_stash` reads a player's raid stash and record on the server for every rank; `arena_stash_add`, `arena_stash_remove` (only the stack the page showed, with what an undo sends back) and `arena_stash_clear` are for Admins and Owners.
+- Raid kits for the staff web panel, the game server's part (SU-189), through BSP-Core 1.31.0's raid kit staff tools: every rank reads the raid kits, extraction packs and settings (`raidkit_list`) and a player's waiting gear on any server (`raidkit_waiting`); Admins and Owners make, change, fill, switch and delete raid kits and packs, set the base slots for the network, and cancel (with or without a refund) or give a player's kit or pack. Every change names the stamp the page read; a stale one is refused with the thing as it is now, and a refused item is named by its slot.
+- Four Action Log kinds for what staff do to arenas and raid kits from the panel: "Arenas made", "Arena edits", "Arena starts, stops and sign-ups" and "Raid kits and packs", each entry by "<name> (panel)".
+
+### Fixed
+- The staff screen's Action log pane: opening the list of kinds no longer fails for the kinds after "Regions removed" (the shops' and kits', from 0.27.0), which had no label in that list.
 
 ## [0.29.1] - 2026-12-04
 
