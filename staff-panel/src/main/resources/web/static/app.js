@@ -1,7 +1,7 @@
 "use strict";
 // The panel's frame: the six tabs (TOTEMS added by SU-99) (bottom on a phone, a menu on the left from 900 px, D276, D287), staff online on the
 // left (D293), the live feed, and the More tab with your login and, for Owners, the staff accounts (D291).
-const TABS = ["Players", "Chat", "Map", "Worlds", "Shops", "Kits", "Totems", "Staff", "More"]; // TOTEMS between Map and Staff (D613); WORLDS between Map and Totems (D765); SHOPS after WORLDS (D788); KITS after SHOPS (D838)
+const TABS = ["Players", "Chat", "Map", "Worlds", "Shops", "Kits", "Arenas", "Totems", "Staff", "More"]; // ARENAS after KITS (D916) // TOTEMS between Map and Staff (D613); WORLDS between Map and Totems (D765); SHOPS after WORLDS (D788); KITS after SHOPS (D838)
 let me = null, live = { servers: [], players: [], onPanel: [] }, tab = "Players";
 
 function nav() {
@@ -9,10 +9,10 @@ function nav() {
   bottom.textContent = ""; side.textContent = "";
   for (const t of TABS) {
     // a phone's bottom bar keeps its six: WORLDS and SHOPS are in More there (D765, D814), which is lit while one is open
-    const b = el("button", t === tab || (t === "More" && (tab === "Worlds" || tab === "Shops" || tab === "Kits")) ? "on" : ""); b.type = "button";
+    const b = el("button", t === tab || (t === "More" && (tab === "Worlds" || tab === "Shops" || tab === "Kits" || tab === "Arenas")) ? "on" : ""); b.type = "button";
     b.innerHTML = ICONS[t]; b.appendChild(el("span", null, t));
     b.addEventListener("click", () => { tab = t; render(); });
-    if (t !== "Worlds" && t !== "Shops" && t !== "Kits") bottom.appendChild(b); // KITS is in More on a phone too (D838)
+    if (t !== "Worlds" && t !== "Shops" && t !== "Kits" && t !== "Arenas") bottom.appendChild(b); // KITS and ARENAS are in More on a phone too (D838)
     const s = el("button", "nav" + (t === tab ? " on" : "")); s.type = "button";
     s.innerHTML = ICONS[t]; s.appendChild(el("span", null, t));
     s.addEventListener("click", () => { tab = t; render(); });
@@ -128,6 +128,11 @@ async function more(main) {
   kt.appendChild(ktg); kt.appendChild(el("span", "mu", "›"));
   kt.addEventListener("click", () => { KitsTab.home(); tab = "Kits"; render(); });
   menu.appendChild(kt);
+  const an = el("button", "item menuitem phoneonly"); an.type = "button"; an.dataset.keep = "more:arenas"; // ARENAS on a phone (SU-190)
+  const ang = el("div", "grow"); ang.appendChild(el("div", "nm", "Arenas")); ang.appendChild(el("div", "sub", "Battles and raids running, the next starts, the live feed"));
+  an.appendChild(ang); an.appendChild(el("span", "mu", "›"));
+  an.addEventListener("click", () => { ArenasView.home(); tab = "Arenas"; render(); });
+  menu.appendChild(an);
   const pm = el("button", "item menuitem"); pm.type = "button"; pm.dataset.keep = "more:pmsg";
   const pmg = el("div", "grow"); pmg.appendChild(el("div", "nm", "Player messages")); pmg.appendChild(el("div", "sub", "Open conversations with players, replies waiting first"));
   pm.appendChild(pmg); const waitingNow = PlayerMsg.badge(); if (waitingNow) pm.appendChild(el("span", "pcountbadge", waitingNow)); pm.appendChild(el("span", "mu", "›"));
@@ -290,7 +295,7 @@ function showLink(area, text, link) {
 
 async function render() {
   const main = $("main");
-  ChatView.unmount(main); StaffView.unmount(main); MapView.unmount(main); Totems.unmount(main); Worlds.unmount(main); ShopsTab.unmount(main); KitsTab.unmount(main); main.textContent = "";
+  ChatView.unmount(main); StaffView.unmount(main); MapView.unmount(main); Totems.unmount(main); Worlds.unmount(main); ShopsTab.unmount(main); KitsTab.unmount(main); ArenasView.unmount(main); main.textContent = "";
   main.classList.toggle("chatmain", tab === "Chat");
   main.classList.toggle("staffmain", tab === "Staff");
   if (tab !== "More") moreView = "home";
@@ -307,6 +312,7 @@ async function render() {
     else if (tab === "Worlds") Worlds.mount(main); // SU-155
     else if (tab === "Shops") ShopsTab.mount(main); // SU-161
     else if (tab === "Kits") KitsTab.mount(main); // SU-172
+    else if (tab === "Arenas") ArenasView.mount(main); // SU-190
     else if (tab !== "Chat") main.appendChild(el("div", "note", tab + " is not part of the panel yet."));
   }
 }
@@ -468,6 +474,7 @@ function connect() {
     Worlds.onLive(live); // a server's regions changed: WORLDS and the map read them again (D781)
     ShopsTab.onLive(live); // a shop or a stall changed, or a minute passed: SHOPS reads again (D811)
     KitsTab.onLive(live); // a kit changed, or a minute passed: KITS reads again (D845)
+    ArenasView.onLive(live); // every server's arenas in a few numbers (D901)
     App.tick();
     const now = live.servers.map((s) => s.server + ":" + s.count).join(",");
     if (now !== servers) { servers = now; ChatView.serversChanged(); } // the server chips and the TO list
@@ -482,6 +489,7 @@ function connect() {
   on("totems", (e) => Totems.event(JSON.parse(e.data))); // the board read, a steal starting or ending (SU-99)
   on("pmsg", (e) => PlayerMsg.event(JSON.parse(e.data))); // a private line to or from a player (SU-111)
   on("alerts", () => AlertsView.load()); // a server checked, out or back (SU-168)
+  on("arenas", (e) => ArenasView.event(JSON.parse(e.data))); // a line of the arenas' live feed (D902)
   on("ended", () => { drop(es); location.href = "/login"; });
   // this staff member opened the panel on more pages than the limit: this, the oldest, stops until asked (audit)
   on("replaced", () => { drop(es); replaced(); });
@@ -499,7 +507,7 @@ setInterval(() => {
 // after a gap in the feed: the chat, the room and messages, tags, the lottery and notes read again
 function afterGap() {
   ChatView.resync(); StaffView.resync(); Tags.changed(); Lottery.resync(); Notes.reset(); MapView.mapsChanged(); Totems.resync(); PlayerMsg.resync();
-  AlertsView.load();
+  AlertsView.load(); ArenasView.resync();
 }
 
 function replaced() {

@@ -49,6 +49,7 @@ public final class Main {
         com.mrgregles.bsp_staff_panel.chat.Chat chat;
         com.mrgregles.bsp_staff_panel.totems.TotemDesk totems;
         com.mrgregles.bsp_staff_panel.talk.PlayerTalk playerTalk;
+        com.mrgregles.bsp_staff_panel.arenas.ArenaDesk arenas;
         byte[] seenKey = null; // where offline players were last seen: only rows the game servers signed (SU-115); none in the demo
         String actionKey, mapRoot;
         java.util.function.Supplier<String> redisState = () -> "Redis: not used (demo)";
@@ -67,6 +68,12 @@ public final class Main {
             com.mrgregles.bsp_staff_panel.act.Actions demoActions = actions;
             totems = new com.mrgregles.bsp_staff_panel.totems.TotemDesk(store, feed, () -> demoActions, System::currentTimeMillis, null);
             playerTalk = new com.mrgregles.bsp_staff_panel.talk.PlayerTalk(store, feed, () -> demoActions, System::currentTimeMillis, null);
+            arenas = new com.mrgregles.bsp_staff_panel.arenas.ArenaDesk(feed, () -> demoActions, System::currentTimeMillis, null);
+            Runnable stopArenasDemo = DemoArenas.feed(arenas), stopBeforeArenas = stopFeed; // made-up arena events for the live feed (SU-190)
+            stopFeed = () -> {
+                stopArenasDemo.run();
+                stopBeforeArenas.run();
+            };
             Demo.pmsg((MemoryStore) store); // made-up conversations with players (SU-111)
             Demo.offline(store); // made-up offline players and where they logged off (SU-116)
             Runnable stopTotemsDemo, stopChatDemo0 = stopFeed;
@@ -155,11 +162,14 @@ public final class Main {
             com.mrgregles.bsp_staff_panel.talk.PlayerTalk signedTalk = new com.mrgregles.bsp_staff_panel.talk.PlayerTalk(store, signedFeed, () -> acts,
                     System::currentTimeMillis, c.actionKey()); // only lines the game servers signed (SU-110)
             playerTalk = signedTalk;
+            com.mrgregles.bsp_staff_panel.arenas.ArenaDesk signedArenas = new com.mrgregles.bsp_staff_panel.arenas.ArenaDesk(signedFeed, () -> acts,
+                    System::currentTimeMillis, c.actionKey()); // only arena events the game servers signed (SU-190)
+            arenas = signedArenas;
             seenKey = c.actionKey();
             java.util.concurrent.atomic.AtomicLong lastRedis = new java.util.concurrent.atomic.AtomicLong();
             RedisListener redis = new RedisListener(c.redisHost(), c.redisPort(), c.redisUser(), c.redisPassword(), c.webChannel(),
                     m -> {
-                        if (!signedChat.acceptMessage(m) && !acts.acceptMessage(m) && !signedTotems.acceptMessage(m) && !signedTalk.acceptMessage(m)
+                        if (!signedChat.acceptMessage(m) && !acts.acceptMessage(m) && !signedTotems.acceptMessage(m) && !signedTalk.acceptMessage(m) && !signedArenas.acceptMessage(m)
                                 && signedFeed.acceptMessage(m)) {
                             lastRedis.set(System.currentTimeMillis());
                         }
@@ -235,7 +245,7 @@ public final class Main {
                         System.out.println("A kit clash could not be written to the panel's log: " + e);
                     }
                 }))
-                .withAlerts(alerts)
+                .withAlerts(alerts).withArenas(arenas).withRaidKits(new com.mrgregles.bsp_staff_panel.arenas.RaidKitDesk(feed, () -> marketActions, System::currentTimeMillis))
                 .withTotems(totems).withPlayerTalk(playerTalk)
                 .withOffline(new com.mrgregles.bsp_staff_panel.players.OfflineDesk(store, feed, System::currentTimeMillis, seenKey)).start();
         if (!mapRoot.isEmpty() && !java.nio.file.Files.isRegularFile(Path.of(mapRoot, "index.html"))) {

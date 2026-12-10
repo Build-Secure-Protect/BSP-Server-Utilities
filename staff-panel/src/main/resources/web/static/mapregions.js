@@ -10,9 +10,9 @@
 
 const MapRegions = (() => {
   const KEY = "bsp.mapRegions", FRESH_MS = 60000, ARM_MS = 3000, WMIN = 200;
-  const COLOURS = { protected: [255, 92, 92], mine: [255, 210, 58], plot_for_sale: [166, 227, 107], claim: [90, 209, 106], open_for_buying: [127, 178, 255] };
-  const ORDER = ["protected", "mine", "plot_for_sale", "claim", "open_for_buying"];
-  const LABEL = { protected: "Region", mine: "Mine", plot_for_sale: "Plot for sale", claim: "Claim", open_for_buying: "Open area" };
+  const COLOURS = { protected: [255, 92, 92], arena: [255, 159, 67], mine: [255, 210, 58], plot_for_sale: [166, 227, 107], claim: [90, 209, 106], open_for_buying: [127, 178, 255] };
+  const ORDER = ["protected", "arena", "mine", "plot_for_sale", "claim", "open_for_buying"];
+  const LABEL = { protected: "Region", arena: "Arena", mine: "Mine", plot_for_sale: "Plot for sale", claim: "Claim", open_for_buying: "Open area" };
   let ctx = null, box = null, ft = null, ct = null, mn = null, rz = null, q = null, chipsBox = null, rows = null, fabBtn = null, foot = null;
   let pref = loadPref(), data = new Map(), loading = new Set(), chosen = null, want = null, q0 = "", sheet = false, drawnSig = "", armReset = 0, msg = "";
 
@@ -25,7 +25,28 @@ const MapRegions = (() => {
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const hex = (k) => { const c = COLOURS[k] || [154, 163, 181]; return "#" + c.map((n) => n.toString(16).padStart(2, "0")).join(""); };
-  const sizeOf = (r) => (r.box[3] - r.box[0] + 1) + " × " + (r.box[5] - r.box[2] + 1);
+  const boxSize = (r) => (r.box[3] - r.box[0] + 1) + " × " + (r.box[5] - r.box[2] + 1);
+  const sizeOf = (r) => r.shape && r.shape !== "box" ? r.shape + ", radius " + (r.arena && r.arena.radius ? r.arena.radius : Math.round((r.box[3] - r.box[0] + 1) / 2)) : boxSize(r);
+  const mmss = (s) => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  const running = (r) => r.type === "arena" && r.arena && r.arena.secondsLeft > 0;
+  /** A region's outline in x and z (SU-195, D926): the box; an arena's circle, the ellipse inside the box; or its hexagon, corners at the middle of the east and west sides, flat north and south (Region Guard's RegionView.shape). */
+  function outline(r) {
+    const x1 = r.box[0], z1 = r.box[2], x2 = r.box[3] + 1, z2 = r.box[5] + 1, cx = (x1 + x2) / 2, cz = (z1 + z2) / 2, rx = (x2 - x1) / 2, rz = (z2 - z1) / 2;
+    if (r.shape === "circle") return Array.from({ length: 48 }, (_, i) => { const a = i / 48 * 2 * Math.PI; return { x: cx + rx * Math.cos(a), z: cz + rz * Math.sin(a) }; });
+    if (r.shape === "hexagon") return [{ x: x1, z: cz }, { x: cx - rx / 2, z: z1 }, { x: cx + rx / 2, z: z1 }, { x: x2, z: cz }, { x: cx + rx / 2, z: z2 }, { x: cx - rx / 2, z: z2 }];
+    return [{ x: x1, z: z1 }, { x: x2, z: z1 }, { x: x2, z: z2 }, { x: x1, z: z2 }];
+  }
+  /** Every other piece of an outline, about 32 round it: BlueMap's shapes have no dashed line, so a running battle is drawn as short lines (D924). */
+  function dashes(pts) {
+    const segs = []; let per = 0;
+    pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; per += Math.hypot(q.x - p.x, q.z - p.z); });
+    const step = per / 64; let on = true;
+    pts.forEach((p, i) => {
+      const q = pts[(i + 1) % pts.length], len = Math.hypot(q.x - p.x, q.z - p.z), n = Math.max(1, Math.round(len / step));
+      for (let j = 0; j < n; j++) { if (on) segs.push([{ x: p.x + (q.x - p.x) * j / n, z: p.z + (q.z - p.z) * j / n }, { x: p.x + (q.x - p.x) * (j + 1) / n, z: p.z + (q.z - p.z) * (j + 1) / n }]); on = !on; }
+    });
+    return segs;
+  }
   const admin = () => typeof me !== "undefined" && me && (me.rank === "ADMIN" || me.rank === "OWNER");
   const idKey = (server, r) => server + "|" + r.dim + "|" + r.id;
 
@@ -98,24 +119,30 @@ const MapRegions = (() => {
       const dim = page && (page.dims || []).find((d) => ctx.mapId(h.server, d.id) === h.map);
       vis.forEach((r) => {
         const id = "bsp-rg:" + r.id, c = COLOURS[r.type] || [154, 163, 181], on = sel && sel.id === r.id;
-        const x1 = r.box[0], z1 = r.box[2], x2 = r.box[3] + 1, z2 = r.box[5] + 1, y = clamp(64, r.box[1], r.box[4]);
-        pop.updateMarkerFromData(id, { type: "shape", position: { x: x1, y, z: z1 }, shape: [{ x: x1, z: z1 }, { x: x2, z: z1 }, { x: x2, z: z2 }, { x: x1, z: z2 }],
-          shapeY: y, depthTest: false, lineWidth: on ? 3 : 2, lineColor: { r: c[0], g: c[1], b: c[2], a: 0.95 }, fillColor: { r: c[0], g: c[1], b: c[2], a: on ? 0.3 : 0.15 },
+        const pts = outline(r), y = clamp(64, r.box[1], r.box[4]), dash = running(r);
+        pop.updateMarkerFromData(id, { type: "shape", position: { x: pts[0].x, y, z: pts[0].z }, shape: pts,
+          shapeY: y, depthTest: false, lineWidth: on ? 3 : 2, lineColor: { r: c[0], g: c[1], b: c[2], a: dash ? 0 : 0.95 }, fillColor: { r: c[0], g: c[1], b: c[2], a: on ? 0.3 : 0.15 },
           label: esc(r.id), detail: "<b>" + esc(r.id) + "</b><br>" + esc(LABEL[r.type] || r.type), classes: [] });
         const m = pop.markers.get(id);
         if (m) m.onClick = () => { if (dr) return false; choose(h.server, r); return true; }; // the panel's card, not BlueMap's popup; while drawing, a corner
         keep.add(id);
+        if (dash) dashes(pts).forEach((s, i) => { // a battle runs: the outline dashed (D924)
+          const did = "bsp-rgd:" + r.id + ":" + i;
+          pop.updateMarkerFromData(did, { type: "line", position: { x: s[0].x, y, z: s[0].z }, line: [{ x: s[0].x, y, z: s[0].z }, { x: s[1].x, y, z: s[1].z }],
+            depthTest: false, lineWidth: on ? 3 : 2, lineColor: { r: c[0], g: c[1], b: c[2], a: 0.95 }, label: esc(r.id), classes: [] });
+          keep.add(did);
+        });
       });
       if (sel) { // the chosen one as a box of its real heights (D767)
         const c = COLOURS[sel.type] || [154, 163, 181], lo = dim ? Math.max(sel.box[1], dim.minY) : sel.box[1], hi = dim ? Math.min(sel.box[4] + 1, dim.maxY + 1) : sel.box[4] + 1;
-        const x1 = sel.box[0], z1 = sel.box[2], x2 = sel.box[3] + 1, z2 = sel.box[5] + 1;
-        pop.updateMarkerFromData("bsp-rgsel", { type: "extrude", position: { x: x1, y: lo, z: z1 }, shape: [{ x: x1, z: z1 }, { x: x2, z: z1 }, { x: x2, z: z2 }, { x: x1, z: z2 }],
+        const sp = outline(sel); // in its shape (D926)
+        pop.updateMarkerFromData("bsp-rgsel", { type: "extrude", position: { x: sp[0].x, y: lo, z: sp[0].z }, shape: sp,
           shapeMinY: lo, shapeMaxY: hi, depthTest: false, lineWidth: 3, lineColor: { r: c[0], g: c[1], b: c[2], a: 1 }, fillColor: { r: c[0], g: c[1], b: c[2], a: 0.12 },
           label: esc(sel.id), detail: "<b>" + esc(sel.id) + "</b>", classes: [] });
         const m = pop.markers.get("bsp-rgsel"); if (m) m.onClick = () => true;
         keep.add("bsp-rgsel");
       }
-      [...pop.markers.keys()].forEach((k) => { if ((String(k).startsWith("bsp-rg:") || k === "bsp-rgsel") && !keep.has(k)) pop.remove(pop.markers.get(k)); }); // another map's, or hidden
+      [...pop.markers.keys()].forEach((k) => { if ((String(k).startsWith("bsp-rg:") || String(k).startsWith("bsp-rgd:") || k === "bsp-rgsel") && !keep.has(k)) pop.remove(pop.markers.get(k)); }); // another map's, hidden, or a battle over
     } catch (e) { drawnSig = ""; /* BlueMap's internals moved: the map still works without the outlines */ }
   }
   /** A new frame (the tab opened again, the map reloaded): every outline is put in again. */
@@ -157,14 +184,22 @@ const MapRegions = (() => {
     top.appendChild(x); c.appendChild(top);
     const kv = el("div", "mrkv");
     const row = (a, b) => { kv.appendChild(el("span", "mu", a)); kv.appendChild(el("span", "mono", b)); };
+    if (r.shape && r.shape !== "box") row("Shape", sizeOf(r));
     row("Corners", r.box[0] + ", " + r.box[1] + ", " + r.box[2] + " → " + r.box[3] + ", " + r.box[4] + ", " + r.box[5]);
-    row("Size", sizeOf(r) + ", Y " + r.box[1] + " to " + r.box[4]);
+    row("Size", boxSize(r) + ", Y " + r.box[1] + " to " + r.box[4]);
     row("Priority", String(r.priority));
     if (r.parent) row("Parent", r.parent);
     if (k === "claim" && r.owners && r.owners.length) row("Owner", r.owners.map((p) => p.name).join(", "));
     if (k === "plot_for_sale" && r.claim && r.claim.price !== undefined) row("Price", Number(r.claim.price).toLocaleString("en-GB") + " coins");
     if (k === "open_for_buying" && r.claim && r.claim.costPerBlock !== undefined) row("Cost", Number(r.claim.costPerBlock).toLocaleString("en-GB") + " a block");
     if (k === "mine" && r.mine && r.mine.nextResetAt) row("Resets", "in " + Math.max(0, Math.round((r.mine.nextResetAt - Date.now()) / 60000)) + " min");
+    if (k === "arena") { // the battle summary (D923)
+      const a = r.arena || {};
+      row("Battle", a.secondsLeft > 0 ? "running · " + mmss(a.secondsLeft) + " left · " + a.fightersLeft + " of " + a.fighters + " left" : "none running");
+      if (a.battleSeconds !== undefined) row("Battle length", mmss(a.battleSeconds));
+      if (a.pvp !== undefined) row("PvP now", a.pvp ? "on" : "off");
+      row("Terrain", (a.lastProfile ? "last grown: " + a.lastProfile : "never grown") + (a.regrowing >= 0 ? " · regrowing " + a.regrowing + "%" : ""));
+    }
     c.appendChild(kv);
     if (msg) c.appendChild(el("div", msg.ok ? "okm" : "err", msg.text));
     const keys = el("div", "mrkeys");
@@ -183,6 +218,10 @@ const MapRegions = (() => {
       });
       unarm(rs, ARM_MS - (Date.now() - armReset), "Reset now", "key");
       keys.appendChild(rs);
+    }
+    if (k === "arena" && typeof ArenasView !== "undefined" && ArenasView.open) { // D922: once the panel has the ARENAS tab
+      const oa = el("button", "key", "Open in Arenas ›"); oa.type = "button"; oa.dataset.keep = "mrarena";
+      oa.addEventListener("click", () => ArenasView.open(chosen.server, r.dim, r.id)); keys.appendChild(oa);
     }
     const ed = el("button", "key tlk", "Edit ›"); ed.type = "button"; ed.dataset.keep = "mredit";
     ed.addEventListener("click", () => { if (typeof Worlds !== "undefined") Worlds.edit(chosen.server, r.dim, r.id); });

@@ -138,6 +138,14 @@ public final class Actions {
         return askAll(java.util.List.of(server), by, rank, fields, "read:" + by, READS_PER_MINUTE, "reads", wait).get(server);
     }
 
+    /** An open arena page's look at its arena every 2 seconds (SU-190, D901): its own allowance, and a short wait. */
+    public static final int POLLS_PER_MINUTE = 40, POLL_WAIT_SECONDS = 3;
+
+    /** A read asked for again and again while a page is open: counted apart from other reads, {@link #POLLS_PER_MINUTE} a minute. */
+    public Answer poll(String server, String by, String rank, JsonObject fields) {
+        return askAll(java.util.List.of(server), by, rank, fields, "poll:" + by, POLLS_PER_MINUTE, "looks", POLL_WAIT_SECONDS).get(server);
+    }
+
     /** The same read to several servers at once (the WORLDS tab, SU-155), counted as one read; each server's answer by its name. */
     public Map<String, Answer> readAll(java.util.List<String> servers, String by, String rank, JsonObject fields) {
         return askAll(servers, by, rank, fields, "read:" + by, READS_PER_MINUTE, "reads", waitSeconds);

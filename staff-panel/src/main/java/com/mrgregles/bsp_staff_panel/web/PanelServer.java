@@ -303,6 +303,28 @@ public final class PanelServer {
     }
 
     private volatile com.mrgregles.bsp_staff_panel.shops.ShopDesk shopDesk;
+    private volatile com.mrgregles.bsp_staff_panel.arenas.RaidKitDesk raidKitDesk;
+
+    /** RAID KITS and a player's RAIDS section (SU-193; D896 to D898). */
+    public PanelServer withRaidKits(com.mrgregles.bsp_staff_panel.arenas.RaidKitDesk d) {
+        this.raidKitDesk = d;
+        return this;
+    }
+
+    private volatile com.mrgregles.bsp_staff_panel.arenas.ArenaDesk arenaDesk;
+
+    /** The ARENAS tab (SU-190; D895 to D919): each line of the live feed goes to every open page as an {@code arenas} event (D902). */
+    public PanelServer withArenas(com.mrgregles.bsp_staff_panel.arenas.ArenaDesk d) {
+        this.arenaDesk = d;
+        d.onEvent(line -> {
+            String msg = "event: arenas\ndata: " + GSON.toJson(line) + "\n\n";
+            for (Live l : live) {
+                write(l, msg);
+            }
+        });
+        return this;
+    }
+
     private volatile com.mrgregles.bsp_staff_panel.kits.KitDesk kitDesk;
 
     /** The KITS tab (SU-172; D838 to D867). */
@@ -589,6 +611,10 @@ public final class PanelServer {
             case "/api/shops/grid", "/api/shops/shop", "/api/shops/sales", "/api/shops/create", "/api/shops/set", "/api/shops/enable", "/api/shops/copy",
                  "/api/shops/delete", "/api/shops/card/add", "/api/shops/card/set", "/api/shops/card/move", "/api/shops/card/remove",
                  "/api/shops/card/refill", "/api/shops/export" -> shopsPost(ex, id, path, body); // SU-161 to SU-164
+            case "/api/arenas/board", "/api/arenas/arena", "/api/arenas/live", "/api/arenas/feed", "/api/arenas/start", "/api/arenas/stop", "/api/arenas/crashed",
+                 "/api/arenas/signup", "/api/arenas/unsign", "/api/arenas/set", "/api/arenas/regrow", "/api/arenas/make", "/api/arenas/choices", "/api/arenas/shared", "/api/arenas/upcoming" -> arenasPost(ex, id, path, body); // SU-190 to SU-192
+            case "/api/raidkits/list", "/api/raidkits/player", "/api/raidkits/kit", "/api/raidkits/pack", "/api/raidkits/slots", "/api/raidkits/gear",
+                 "/api/raidkits/stash" -> raidKitsPost(ex, id, path, body); // SU-193
             case "/api/kits/grid", "/api/kits/kit", "/api/kits/records", "/api/kits/create", "/api/kits/set", "/api/kits/items", "/api/kits/icon",
                  "/api/kits/enable", "/api/kits/copy", "/api/kits/delete", "/api/kits/give", "/api/kits/reset" -> kitsPost(ex, id, path, body); // SU-172 to SU-174
             case "/api/pmsg", "/api/pmsg/list", "/api/pmsg/send", "/api/pmsg/end" -> playerTalkPost(ex, id, path, body);
@@ -2060,6 +2086,93 @@ public final class PanelServer {
             store.log(new PanelStore.LogLine(clock.getAsLong(), me.email, log + (ok ? "" : said.startsWith("No answer") ? "; no answer in time: it may still have happened" : "; refused: " + said)));
         }
         boolean change = !java.util.Set.of("/api/shops/grid", "/api/shops/shop", "/api/shops/sales", "/api/shops/export").contains(path);
+        json(ex, change && !me.rank.atLeast(com.mrgregles.bsp_staff_panel.auth.Rank.ADMIN) ? 403 : 200, o);
+    }
+
+    /**
+     * The ARENAS tab (SU-190): for every rank {@code /api/arenas/board} (every server's arenas and who is in them),
+     * {@code /api/arenas/arena} ({@code server}, {@code dim}, {@code id}: one arena whole), {@code /api/arenas/live} (its live
+     * part, asked every 2 seconds by an open page, D901) and {@code /api/arenas/feed} (the live feed's last 500 lines, or one
+     * arena's); for Admins and Owners {@code /api/arenas/start}, {@code /stop}, {@code /crashed}, {@code /signup} and
+     * {@code /unsign}, each a line in the panel's log (D903).
+     */
+    private void arenasPost(HttpExchange ex, AccessJwt.Identity id, String path, JsonObject b) throws Exception {
+        Optional<Account> a = session(ex, id);
+        if (a.isEmpty()) {
+            json(ex, 401, refused("Log in again."));
+            return;
+        }
+        com.mrgregles.bsp_staff_panel.arenas.ArenaDesk desk = arenaDesk;
+        if (desk == null) {
+            json(ex, 200, refused("Arenas are not set up on this panel."));
+            return;
+        }
+        Account me = a.get();
+        JsonObject o = switch (path) {
+            case "/api/arenas/board" -> desk.board(me);
+            case "/api/arenas/arena" -> desk.arena(me, str(b, "server"), str(b, "dim"), str(b, "id"));
+            case "/api/arenas/live" -> desk.live(me, str(b, "server"), str(b, "dim"), str(b, "id"));
+            case "/api/arenas/feed" -> desk.feedLines(str(b, "server"), str(b, "dim"), str(b, "id"));
+            case "/api/arenas/start" -> desk.start(me, b);
+            case "/api/arenas/stop" -> desk.stop(me, b);
+            case "/api/arenas/crashed" -> desk.crashed(me, b);
+            case "/api/arenas/signup" -> desk.signUp(me, b, true);
+            case "/api/arenas/set" -> desk.set(me, b); // SU-191
+            case "/api/arenas/regrow" -> desk.regrow(me, b);
+            case "/api/arenas/make" -> desk.make(me, b);
+            case "/api/arenas/choices" -> desk.choices(me, str(b, "server"), str(b, "dim"));
+            case "/api/arenas/shared" -> desk.shared(me, b);
+            case "/api/arenas/upcoming" -> desk.upcoming(me, bool(b, "refresh")); // SU-192
+            default -> desk.signUp(me, b, false);
+        };
+        String log = o.has("panelLog") ? str(o, "panelLog") : null;
+        o.remove("panelLog");
+        if (log != null) {
+            String said = str(o, "message").replaceAll("[\\p{Cntrl}\\p{Cf}]", " "); // one line in the log, whatever a server answered
+            said = said.length() > 200 ? said.substring(0, 200) + "…" : said;
+            boolean ok = o.has("ok") && o.get("ok").getAsBoolean();
+            store.log(new PanelStore.LogLine(clock.getAsLong(), me.email, log + (ok ? "" : said.startsWith("No answer") ? "; no answer in time: it may still have happened" : "; refused: " + said)));
+        }
+        boolean change = !java.util.Set.of("/api/arenas/board", "/api/arenas/arena", "/api/arenas/live", "/api/arenas/feed", "/api/arenas/choices", "/api/arenas/upcoming").contains(path);
+        json(ex, change && !me.rank.atLeast(com.mrgregles.bsp_staff_panel.auth.Rank.ADMIN) ? 403 : 200, o);
+    }
+
+    /**
+     * RAID KITS and a player's RAIDS section (SU-193): for every rank {@code /api/raidkits/list} ({@code refresh}) and
+     * {@code /api/raidkits/player} ({@code player}: their waiting gear, and their stash and record on each server); for
+     * Admins and Owners {@code /api/raidkits/kit}, {@code /pack}, {@code /slots}, {@code /gear} and {@code /stash}, each a
+     * line in the panel's log.
+     */
+    private void raidKitsPost(HttpExchange ex, AccessJwt.Identity id, String path, JsonObject b) throws Exception {
+        Optional<Account> a = session(ex, id);
+        if (a.isEmpty()) {
+            json(ex, 401, refused("Log in again."));
+            return;
+        }
+        com.mrgregles.bsp_staff_panel.arenas.RaidKitDesk desk = raidKitDesk;
+        if (desk == null) {
+            json(ex, 200, refused("Raid kits are not set up on this panel."));
+            return;
+        }
+        Account me = a.get();
+        JsonObject o = switch (path) {
+            case "/api/raidkits/list" -> desk.list(me, bool(b, "refresh"));
+            case "/api/raidkits/player" -> desk.player(me, str(b, "player"));
+            case "/api/raidkits/kit" -> desk.kit(me, b);
+            case "/api/raidkits/pack" -> desk.pack(me, b);
+            case "/api/raidkits/slots" -> desk.baseSlots(me, b);
+            case "/api/raidkits/gear" -> desk.gear(me, b);
+            default -> desk.stash(me, b);
+        };
+        String log = o.has("panelLog") ? str(o, "panelLog") : null;
+        o.remove("panelLog");
+        if (log != null) {
+            String said = str(o, "message").replaceAll("[\\p{Cntrl}\\p{Cf}]", " ");
+            said = said.length() > 200 ? said.substring(0, 200) + "…" : said;
+            boolean ok = o.has("ok") && o.get("ok").getAsBoolean();
+            store.log(new PanelStore.LogLine(clock.getAsLong(), me.email, log + (ok ? "" : said.startsWith("No answer") ? "; no answer in time: it may still have happened" : "; refused: " + said)));
+        }
+        boolean change = !java.util.Set.of("/api/raidkits/list", "/api/raidkits/player").contains(path);
         json(ex, change && !me.rank.atLeast(com.mrgregles.bsp_staff_panel.auth.Rank.ADMIN) ? 403 : 200, o);
     }
 

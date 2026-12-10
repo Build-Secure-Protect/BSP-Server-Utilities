@@ -16,6 +16,18 @@ final class Demo {
     private static final String[][] PLAYERS = {
             {"BSP-Spawn", "RuneSmith", "Newbie_Sam", "Glimmer"}, {"Frostwarf", "Kestrel_88", "BrickLayerTom", "Mossy_Fen"},
             {"Moongrove", "Vexa", "ObsidianOtter"}, {"Boulderbrook", "TallyHo", "Juniper_K"}, {"Stormfall", "Pixl"}};
+    /** A demo player's name by their id, or null when they are not one of those online. */
+    static String nameOf(String id) {
+        for (String[] server : PLAYERS) {
+            for (int i = 1; i < server.length; i++) {
+                if (java.util.UUID.nameUUIDFromBytes(server[i].getBytes()).toString().equals(id)) {
+                    return server[i];
+                }
+            }
+        }
+        return null;
+    }
+
     private static final String[][] TEAMS = {{"Iron Wolves", "#FFAA00"}, {"Nightshade", "#AA00AA"}, {"Deepcore", "#55FFFF"}};
 
     private Demo() {
@@ -40,6 +52,12 @@ final class Demo {
             }
             if (rg == null) {
                 rg = DemoKits.answer(what, parsed, parsed.has("server") ? parsed.get("server").getAsString() : ""); // SU-172
+            }
+            if (rg == null) {
+                rg = DemoArenas.answer(what, parsed, parsed.has("server") ? parsed.get("server").getAsString() : ""); // SU-190
+            }
+            if (rg == null) {
+                rg = DemoRaidKits.answer(what, parsed, parsed.has("server") ? parsed.get("server").getAsString() : ""); // SU-193
             }
             if (rg != null) {
                 com.google.gson.JsonObject ans = new com.google.gson.JsonObject();
@@ -613,6 +631,7 @@ final class Demo {
                 if (!clash.isEmpty()) {
                     o.add("kitClash", clash); // D874: a change another server replaced (SU-177)
                 }
+                DemoArenas.snapshot(server[0], o, now); // SU-190: its arenas in a few numbers, and its next starts
                 o.addProperty("stallsAt", 0L); // and this server's stalls (nothing moves them in the demo)
                 o.addProperty("lotteryUp", true);
                 boolean counting = now - drawAt < 7_000L;

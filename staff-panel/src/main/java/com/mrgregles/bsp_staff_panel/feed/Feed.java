@@ -345,6 +345,98 @@ public final class Feed {
         return out;
     }
 
+    /** Live servers whose BSP Region Guard reads its arenas for the panel (their snapshot's {@code arenas}, SU-186), by name. */
+    public List<String> liveWithArenas() {
+        return liveWith("arenas");
+    }
+
+    /** Live servers whose BSP-Core has the raid kit staff tools (their snapshot's {@code rkV} 2, BSP-Core 1.31.0; SU-193), the busiest first. */
+    public List<String> liveWithRaidKits() {
+        return live().stream().filter(n -> {
+            Entry e = servers.get(n);
+            return e != null && whole(e.snapshot, "rkV") >= 2;
+        }).sorted(java.util.Comparator.comparing((String n) -> -players(n)).thenComparing(String.CASE_INSENSITIVE_ORDER)).toList();
+    }
+
+    /** When an arena of a live server last changed (its snapshot's {@code arenasAt}), or -1. */
+    public long arenasAt(String server) {
+        return stamp(server, "arenasAt");
+    }
+
+    /** When a live server last heard that a raid kit, a pack or the base slots changed (its snapshot's {@code rkAt}), or -1. */
+    public long rkAt(String server) {
+        return stamp(server, "rkAt");
+    }
+
+    private static final List<String> ARENA_TEXT = List.of("id", "name", "dimension", "mode", "shape");
+    private static final List<String> ARENA_NUMBERS = List.of("version", "secondsLeft", "startsIn", "autoStartIn", "fighters", "fighting", "raiders", "raidersOut", "signedUp",
+            "extracting", "regrowing", "nextStart", "minPlayers", "raidMin");
+
+    /**
+     * A live server's arenas as its snapshot has them (SU-186, D901), or null when it is not live or does not read them:
+     * {@code ctl} (its versions carry the controls, D905), {@code api}, {@code rkV}, {@code heardAt}, {@code at} (its
+     * {@code arenasAt}), {@code list} (each arena in a few numbers, at most 64) and {@code next} (its starts of the next
+     * 24 hours, at most 48). Only the fields the panel knows are taken, text cleaned.
+     */
+    public JsonObject arenas(String server) {
+        Entry e = servers.get(server);
+        if (e == null || !live().contains(server) || !flag(server, "arenas")) {
+            return null;
+        }
+        JsonObject out = new JsonObject();
+        out.addProperty("ctl", flag(server, "arenasCtl"));
+        out.addProperty("api", whole(e.snapshot, "arenasApi"));
+        out.addProperty("rkV", whole(e.snapshot, "rkV"));
+        out.addProperty("heardAt", e.heardAt);
+        out.addProperty("at", stamp(server, "arenasAt"));
+        JsonArray list = new JsonArray(), next = new JsonArray();
+        if (e.snapshot.has("arenaList") && e.snapshot.get("arenaList").isJsonArray()) {
+            for (JsonElement x : e.snapshot.getAsJsonArray("arenaList")) {
+                if (list.size() >= 64 || !x.isJsonObject() || text(x.getAsJsonObject(), "id").isEmpty()) {
+                    continue;
+                }
+                JsonObject a = x.getAsJsonObject(), c = new JsonObject();
+                ARENA_TEXT.forEach(k -> c.addProperty(k, text(a, k)));
+                ARENA_NUMBERS.forEach(k -> {
+                    if (a.has(k)) {
+                        c.addProperty(k, whole(a, k));
+                    }
+                });
+                c.addProperty("running", a.has("running") && a.get("running").isJsonPrimitive() && a.get("running").getAsJsonPrimitive().isBoolean() && a.get("running").getAsBoolean());
+                list.add(c);
+            }
+        }
+        if (e.snapshot.has("arenasNext") && e.snapshot.get("arenasNext").isJsonArray()) {
+            for (JsonElement x : e.snapshot.getAsJsonArray("arenasNext")) {
+                if (next.size() >= 48 || !x.isJsonObject() || text(x.getAsJsonObject(), "arenaId").isEmpty()) {
+                    continue;
+                }
+                JsonObject u = x.getAsJsonObject(), c = new JsonObject();
+                for (String k : List.of("dimension", "arenaId", "arenaName", "mode")) {
+                    c.addProperty(k, text(u, k));
+                }
+                c.addProperty("startMillis", whole(u, "startMillis"));
+                next.add(c);
+            }
+        }
+        out.add("list", list);
+        out.add("next", next);
+        return out;
+    }
+
+    private static String text(JsonObject o, String k) {
+        String s = o.has(k) && o.get(k).isJsonPrimitive() ? o.get(k).getAsString().replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}§]", " ").strip() : "";
+        return s.length() > 200 ? s.substring(0, 200) : s;
+    }
+
+    private static long whole(JsonObject o, String k) {
+        try {
+            return o.has(k) && o.get(k).isJsonPrimitive() && o.get(k).getAsJsonPrimitive().isNumber() ? o.get(k).getAsLong() : -1;
+        } catch (RuntimeException notANumber) {
+            return -1;
+        }
+    }
+
     /** When a live server last heard that a shop changed, anywhere on the network (its snapshot's {@code shopsAt}, D811), or -1. */
     public long shopsAt(String server) {
         return stamp(server, "shopsAt");
@@ -502,6 +594,14 @@ public final class Feed {
                 if (clash >= 0) {
                     s.addProperty("kitClashAt", clash); // D874: read again even just after the page's own change
                 }
+            }
+            JsonObject ar = arenas(name);
+            if (ar != null) {
+                s.add("arenas", ar); // its arenas in a few numbers and its next starts: the ARENAS board, every 5 s (D901)
+            }
+            long rk = rkAt(name);
+            if (rk >= 0) {
+                s.addProperty("rkAt", rk); // a raid kit, a pack or the base slots changed: RAID KITS reads again
             }
             JsonArray ps = e.snapshot.getAsJsonArray("players");
             s.addProperty("count", ps.size());

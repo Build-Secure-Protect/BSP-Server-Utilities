@@ -7,7 +7,7 @@
 
 const Worlds = (() => {
   // kinds in the table's order, with the colours of D766 (the global region is never counted or drawn)
-  const KINDS = [["protected", "Region", "#ff5c5c"], ["mine", "Mine", "#ffd23a"], ["plot_for_sale", "Plot for sale", "#a6e36b"],
+  const KINDS = [["protected", "Region", "#ff5c5c"], ["arena", "Arena", "#ff9f43"], ["mine", "Mine", "#ffd23a"], ["plot_for_sale", "Plot for sale", "#a6e36b"],
     ["claim", "Claim", "#5ad16a"], ["open_for_buying", "Open area", "#7fb2ff"]];
   const KIND = Object.fromEntries(KINDS.map(([k, l, c], i) => [k, { label: l, colour: c, order: i }]));
   KIND.global = { label: "Global", colour: "#9aa3b5", order: 9 };
@@ -37,7 +37,12 @@ const Worlds = (() => {
     return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.floor(m / 60) + " h ago" : Math.floor(m / 1440) + " d ago";
   }
   const num = (n) => Number(n).toLocaleString("en-GB");
-  const sizeOf = (r) => r.box ? (r.box[3] - r.box[0] + 1) + " × " + (r.box[5] - r.box[2] + 1) : "whole world";
+  const boxSize = (r) => r.box ? (r.box[3] - r.box[0] + 1) + " × " + (r.box[5] - r.box[2] + 1) : "whole world";
+  // an arena's circle or hexagon by its radius (Region Guard api 12, SU-195, D926); any other region by its box
+  const sizeOf = (r) => r.box && r.shape && r.shape !== "box" ? r.shape + ", radius " + (r.arena && r.arena.radius ? r.arena.radius : Math.round((r.box[3] - r.box[0] + 1) / 2)) : boxSize(r);
+  const mmss = (s) => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  // an arena's battle as Region Guard last said it (D923)
+  const battleOf = (a) => !a ? "—" : a.secondsLeft > 0 ? "battle " + mmss(a.secondsLeft) + " · " + a.fightersLeft + " of " + a.fighters + " left" : "no battle";
   const area = (r) => r.box ? (r.box[3] - r.box[0] + 1) * (r.box[5] - r.box[2] + 1) : Infinity;
   function swatch(kind) { const i = el("i", "wdsw" + (kind === "plot_for_sale" ? " dash" : "")); i.style.background = (KIND[kind] || KIND.global).colour; return i; }
   function kindTag(kind) {
@@ -62,6 +67,7 @@ const Worlds = (() => {
     if (r.type === "plot_for_sale" && r.claim && r.claim.price !== undefined) return num(r.claim.price) + " coins";
     if (r.type === "open_for_buying" && r.claim && r.claim.costPerBlock !== undefined) return num(r.claim.costPerBlock) + " a block";
     if (r.type === "mine" && r.mine && r.mine.nextResetAt) return "resets in " + Math.max(0, Math.round((r.mine.nextResetAt - Date.now()) / 60000)) + " min";
+    if (r.type === "arena") return battleOf(r.arena);
     return "—";
   }
 
@@ -138,6 +144,7 @@ const Worlds = (() => {
     const t = el("button", "wdtile" + (al ? " " + al.cls : s.live ? "" : " off")); t.type = "button"; t.dataset.keep = "wd:tile:" + s.server;
     const top = el("div", "wdtrow"); const dot = el("i", "wddot" + (al ? " " + al.dot : s.live ? "" : " off")); top.appendChild(dot);
     top.appendChild(el("span", "wdname", s.server));
+    if (s.noTotem) top.appendChild(el("span", "wdnot", "No totems")); // BSP-Core's server rule (SU-196, D925)
     if ((s.dims || []).length && st.grid && pvpOf(s)) top.appendChild(el("span", "wdpvp", "PvP"));
     if (al) { al.chip.classList.add("wdalchip"); top.appendChild(al.chip); }
     t.appendChild(top);
@@ -190,6 +197,7 @@ const Worlds = (() => {
     const head = el("div", "wdhead");
     const back = key("‹ Worlds", "ghost", () => { st.view = "grid"; st.edit = null; draw(); loadGrid(); }); head.appendChild(back);
     head.appendChild(el("span", "wdcrumb", st.server));
+    if (st.page && st.page.noTotem) head.appendChild(el("span", "wdnot", "No totems"));
     const g = st.grid && st.grid.servers.find((s) => s.server === st.server);
     if (g && g.live) head.appendChild(el("span", "mu wdsmall", (g.count || 0) + " online · " + (g.mspt || 0).toFixed(1) + " ms"));
     head.appendChild(el("span", "grow"));
@@ -281,7 +289,7 @@ const Worlds = (() => {
     if (w >= 900) cols.add("parent");
     if (w >= 1020) cols.add("heights");
     [["", null, "sw"], ["Id", "id", "id"], ["Name", "name", "name"], ["Kind", "kind", "kind"], ["Size", "size", "size"], ["Heights", null, "heights"], ["Priority", "priority", "priority"],
-      ["Parent", "parent", "parent"], ["Owner, price or reset", null, "who"], ["", null, "acts"]].filter((x) => cols.has(x[2])).forEach(([l, c]) => {
+      ["Parent", "parent", "parent"], ["Owner, price, reset or battle", null, "who"], ["", null, "acts"]].filter((x) => cols.has(x[2])).forEach(([l, c]) => {
       const th = el("th", c ? "sortable" : null, l + (c && st.sort.col === c ? (st.sort.dir > 0 ? " ▴" : " ▾") : ""));
       if (c) th.addEventListener("click", () => { st.sort = { col: c, dir: st.sort.col === c ? -st.sort.dir : 1 }; drawTable(); });
       hr.appendChild(th);
@@ -295,6 +303,7 @@ const Worlds = (() => {
       if (cols.has("heights")) td(r.box ? r.box[1] + " to " + r.box[4] : "—", "mono mu");
       td(String(r.priority), "mono"); if (cols.has("parent")) td(r.parent || "—", "mono mu"); td(rowOf(r), "mu");
       const acts = el("span", "wdacts");
+      const ar = arenasLink(r, "ARENAS ›", "link"); if (ar) acts.appendChild(ar);
       acts.appendChild(mapLink(r)); acts.appendChild(key("EDIT ›", "link", () => { st.sel = r.id; openEditor(r); }, "wd:edit:" + r.id));
       td(acts);
       tr.addEventListener("click", (ev) => { if (ev.target.closest("button")) return; st.sel = r.id; drawTable(); });
@@ -302,6 +311,12 @@ const Worlds = (() => {
       tb.appendChild(tr);
     });
     t.appendChild(tb); box.appendChild(t); give(h);
+  }
+  // ARENAS › and OPEN IN ARENAS › (D922): the arena on the ARENAS tab, once the panel has that tab
+  function arenasLink(r, text, cls) {
+    if (r.type !== "arena" || typeof ArenasView === "undefined" || !ArenasView.open) return null;
+    const server = st.server;
+    return key(text, cls, (ev) => { if (ev) ev.stopPropagation(); ArenasView.open(server, r.dim, r.id); }, "wd:arena:" + r.dim + ":" + r.id);
   }
   // MAP ›: the Map tab on the region's server and world, zoomed to it with its card (D777)
   function mapLink(r, where) {
@@ -384,6 +399,7 @@ const Worlds = (() => {
     // the head
     const dh = el("div", "wddh"); dh.appendChild(swatch(d.type)); dh.appendChild(el("b", "mono wdeid", glob ? "Global settings" : e.orig.id)); dh.appendChild(kindTag(d.type));
     dh.appendChild(el("span", "mu wdsmall grow", st.server + " · " + dimName(e.dim) + " · version " + e.orig.version));
+    const oa = arenasLink(e.orig, "OPEN IN ARENAS ›", "vio"); if (oa) dh.appendChild(oa);
     if (!glob) dh.appendChild(mapLink(e.orig, "dmap"));
     const x = key(Date.now() - e.armClose < ARM_MS ? "Discard changes?" : "×", Date.now() - e.armClose < ARM_MS ? "dg" : "ghost", () => closeEditor(false), "wd:close");
     unarm(x, ARM_MS - (Date.now() - e.armClose), "×", "wdkey ghost"); dh.appendChild(x);
@@ -392,6 +408,13 @@ const Worlds = (() => {
     if (!admin()) body.appendChild(el("div", "wdvio", "You can see this region; changing it is for Admins and Owners."));
     else if (st.page && !st.page.live) body.appendChild(el("div", "gold", st.server + " is not sending to the panel now: nothing can be changed until it is back."));
     if (e.msg) body.appendChild(el("div", e.msgOk ? "okm" : "err", e.msg));
+    if (glob && st.page && st.page.noTotem) { // BSP-Core's rule for the whole server, read only (SU-196, D925), as Region Guard's BORDER tab shows it
+      const rule = el("div", "wdrule");
+      rule.appendChild(el("b", null, "SERVER RULE"));
+      rule.appendChild(el("span", "t", "No Shatter Totem placement anywhere on this server"));
+      rule.appendChild(el("span", "s", "Set in BSP-Core's config (restrictions.noTotemServers), for every world here."));
+      body.appendChild(rule);
+    }
     const field = (label, value, onIn, opts) => {
       const f = el("label", "wdfield" + (opts && opts.wide ? " wide" : "")); f.appendChild(el("span", null, label));
       const i = el("input", "wdin" + (opts && opts.mono ? " mono" : "")); i.type = opts && opts.number ? "number" : "text"; i.value = value === undefined || value === null ? "" : value;
@@ -426,6 +449,7 @@ const Worlds = (() => {
         ks.value = d.type; ks.addEventListener("change", () => { d.type = ks.value; if (LISTED.has(d.type) && !d.lists) d.lists = { members: {}, owners: {} }; drawDrawer(); });
         kf.appendChild(ks);
       } else { const ro = el("div", "wdin ro", KIND[o.type] ? KIND[o.type].label : o.type); kf.appendChild(ro); }
+      if (o.type === "arena") kf.appendChild(el("span", "mu wdsmall", "Change it on the ARENAS tab.")); // D922
       g.appendChild(kf);
       const kids = (st.page.regions || []).filter((r) => r.dim === e.dim && r.parent === o.id && !r.shellOf).map((r) => r.id);
       const cf = el("label", "wdfield"); cf.appendChild(el("span", null, "Children")); cf.appendChild(el("div", "wdin ro mono", kids.length ? kids.join(", ") : "none")); g.appendChild(cf);
@@ -439,8 +463,11 @@ const Worlds = (() => {
         return false;
       }, { mono: true, changed: JSON.stringify(d.box.slice(i0, i0 + 3)) !== JSON.stringify(o.box.slice(i0, i0 + 3)) });
       b.appendChild(cor("From x, y, z", 0)); b.appendChild(cor("To x, y, z", 3));
-      const sf = el("label", "wdfield"); sf.appendChild(el("span", null, "Size")); sf.appendChild(el("div", "wdin ro mono", sizeOf(d) + " · Y " + d.box[1] + " to " + d.box[4])); b.appendChild(sf);
+      const sf = el("label", "wdfield"); sf.appendChild(el("span", null, "Size")); sf.appendChild(el("div", "wdin ro mono", boxSize(d) + " · Y " + d.box[1] + " to " + d.box[4])); b.appendChild(sf);
       body.appendChild(b);
+      if (d.shape && d.shape !== "box") { // the outline inside the box (D926): set on the ARENAS tab
+        body.appendChild(el("div", "note", "Shape: " + sizeOf(d) + ", " + (d.shape === "circle" ? "the ellipse inside the box" : "corners at the middle of the east and west sides") + ". It is set on the ARENAS tab."));
+      }
       // PEOPLE
       body.appendChild(el("div", "sect", "PEOPLE"));
       ["owners", "members"].forEach((w) => body.appendChild(people(e, w, can)));
@@ -509,6 +536,17 @@ const Worlds = (() => {
         if ((d.claim.coinTier || "") !== (oc.coinTier || "")) f.classList.add("ch");
         body.appendChild(f);
       }
+    }
+    if (d.type === "arena") { // the battle summary (D923), read only: arenas are run on the ARENAS tab and in game
+      const a = d.arena || {};
+      body.appendChild(el("div", "sect", "ARENA"));
+      const kv = el("div", "wdkv");
+      const add = (k, v) => { kv.appendChild(el("span", "mu", k)); kv.appendChild(el("span", null, v)); };
+      add("Battle", a.secondsLeft > 0 ? "running · " + mmss(a.secondsLeft) + " left · " + a.fightersLeft + " of " + a.fighters + " fighters left" : "none running");
+      if (a.battleSeconds !== undefined) add("Battle length", mmss(a.battleSeconds));
+      if (a.pvp !== undefined) add("PvP now", a.pvp ? "on" : "off");
+      add("Terrain", (a.lastProfile ? "last grown: " + a.lastProfile : "never grown") + (a.regrowing >= 0 ? " · regrowing " + a.regrowing + "%" : ""));
+      body.appendChild(kv);
     }
     if (d.type === "claim") {
       const c = d.claim || {};

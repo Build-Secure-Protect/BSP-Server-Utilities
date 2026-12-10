@@ -254,6 +254,7 @@ const Players = (() => {
     if (bl) box.appendChild(bl);
     box.appendChild(Items.section({ id: p.id, name: p.name, skin: p.skin }, { live: true, redraw: () => App.refresh() })); // D279, D337
     if (typeof KitsTab !== "undefined") box.appendChild(KitsTab.section(p)); // SU-174: their kits (D866)
+    if (typeof RaidKitsView !== "undefined") box.appendChild(RaidKitsView.section(p)); // SU-193: their raid gear and stashes (D898)
     box.appendChild(Notes.section(p));
     drag(grip, box);
     box.scrollTop = scrolled;
@@ -286,6 +287,7 @@ const Players = (() => {
     const bl = Bounties.line(p); if (bl) box.appendChild(bl);
     box.appendChild(Items.section(p, { live: false, redraw: () => App.refresh() })); // the newest save (D658)
     if (typeof KitsTab !== "undefined") box.appendChild(KitsTab.section(p)); // SU-174: their kits (D866)
+    if (typeof RaidKitsView !== "undefined") box.appendChild(RaidKitsView.section(p)); // SU-193: their raid gear and stashes (D898)
     box.appendChild(Notes.section(p));
   }
   function offSub(c) {

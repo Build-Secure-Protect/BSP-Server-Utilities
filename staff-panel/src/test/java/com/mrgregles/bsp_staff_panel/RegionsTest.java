@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -91,6 +92,15 @@ class RegionsTest {
     }
 
     @Test
+    void a_server_without_the_rule_has_no_chip() { // SU-196: only a server whose answer says so
+        Rig r = new Rig();
+        JsonObject grid = r.desk.servers(account(Rank.MODERATOR));
+        for (var e : grid.getAsJsonArray("servers")) {
+            assertFalse(e.getAsJsonObject().has("noTotem"), "no rule, no chip: " + e);
+        }
+    }
+
+    @Test
     void every_rank_reads_the_grid_and_moderators_change_nothing() {
         Rig r = new Rig();
         Account mod = account(Rank.MODERATOR);
@@ -117,6 +127,37 @@ class RegionsTest {
         assertFalse(r.desk.remove(mod, obj("{\"server\":\"Frostwarf\",\"dim\":\"minecraft:overworld\",\"id\":\"market\",\"version\":1}")).get("ok").getAsBoolean());
         assertFalse(r.desk.resetMine(mod, obj("{\"server\":\"Frostwarf\",\"dim\":\"minecraft:overworld\",\"id\":\"iron_mine\"}")).get("ok").getAsBoolean());
         assertEquals(1, r.sent.size(), "no change was signed for a Moderator");
+    }
+
+    @Test
+    void an_arena_comes_with_its_shape_and_battle_and_keeps_its_kind() { // SU-195, D922 to D926
+        Rig r = new Rig();
+        r.feed.accept("Stormfall", r.clock.get(), "{\"v\":1,\"server\":\"Stormfall\",\"at\":" + r.clock.get() + ",\"answers\":true,\"regions\":true,\"players\":[]}");
+        Account admin = account(Rank.ADMIN);
+        JsonObject page = r.desk.server(admin, "Stormfall", false);
+        JsonObject colosseum = region(page, "colosseum"), pit = region(page, "ash_pit");
+        assertEquals("arena", colosseum.get("type").getAsString());
+        assertEquals("circle", colosseum.get("shape").getAsString(), "the shape inside the box, as the game server sends it");
+        assertEquals("hexagon", pit.get("shape").getAsString());
+        assertTrue(colosseum.getAsJsonObject("arena").get("secondsLeft").getAsInt() > 0 && colosseum.getAsJsonObject("arena").get("radius").getAsInt() == 42,
+                "the battle summary passes through: " + colosseum.get("arena"));
+        JsonObject grid = r.desk.servers(admin);
+        JsonObject storm = null;
+        for (var e : grid.getAsJsonArray("servers")) {
+            if (e.getAsJsonObject().get("server").getAsString().equals("Stormfall")) {
+                storm = e.getAsJsonObject();
+            }
+        }
+        assertNotNull(storm);
+        assertEquals(2, storm.getAsJsonObject("counts").get("arena").getAsInt(), "arenas counted on the tile: " + storm.get("counts"));
+        assertTrue(storm.has("noTotem") && storm.get("noTotem").getAsBoolean(), "the no-totem rule on the tile (SU-196)");
+        assertTrue(page.get("noTotem").getAsBoolean(), "and on the server's page, for the world default's SERVER RULE card");
+        int before = r.sent.size();
+        long v = colosseum.get("version").getAsLong();
+        JsonObject out = r.desk.save(admin, obj("{\"server\":\"Stormfall\",\"dim\":\"minecraft:overworld\",\"id\":\"colosseum\",\"version\":" + v + ",\"set\":{\"type\":\"protected\"}}"));
+        assertFalse(out.get("ok").getAsBoolean());
+        assertEquals("An arena is made, and its kind changed, on the ARENAS tab.", out.get("message").getAsString());
+        assertEquals(before, r.sent.size(), "refused by the panel: nothing is sent");
     }
 
     @Test

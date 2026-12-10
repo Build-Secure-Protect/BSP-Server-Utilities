@@ -256,6 +256,9 @@ public final class RegionDesk {
                 }
             }
         }
+        if (bool(data, "noTotem")) {
+            into.addProperty("noTotem", true); // BSP-Core allows no totem anywhere on it: the tile's chip (SU-196, D925)
+        }
         JsonObject all = new JsonObject();
         JsonArray index = new JsonArray(); // the grid's search: id, name, kind and dimension of each region (R1)
         if (data.has("regions") && data.get("regions").isJsonArray()) {
@@ -369,7 +372,9 @@ public final class RegionDesk {
         JsonObject set = b.has("set") ? b.getAsJsonObject("set") : new JsonObject();
         JsonObject now = set.has("type") ? known(me, to, dim, id) : null;
         if (set.has("type") && (now == null || !SWITCHABLE.contains(str(now, "type")))) { // a claim or a mine stays one (audit: switched, then removed)
-            return logged(refused(now == null ? "No such region, or its server did not answer: read it again." : "A claim, a mine or the global region keeps its kind."), tried);
+            return logged(refused(now == null ? "No such region, or its server did not answer: read it again."
+                    : str(now, "type").equals("arena") ? "An arena is made, and its kind changed, on the ARENAS tab." // D922
+                    : "A claim, a mine or the global region keeps its kind."), tried);
         }
         JsonObject clean = new JsonObject();
         List<String> what = new ArrayList<>();

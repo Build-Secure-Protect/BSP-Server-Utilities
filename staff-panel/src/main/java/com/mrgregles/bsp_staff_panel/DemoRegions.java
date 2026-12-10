@@ -88,6 +88,7 @@ final class DemoRegions {
             tiers.add(t); // BSP Core's Shatter Coin tiers (D779)
         }
         w.add("coinTiers", tiers);
+        w.addProperty("noTotem", server.equals("Stormfall")); // BSP-Core's no-totem server rule (SU-196)
         boolean pvp = server.equals("Stormfall");
         dim(dims, OW, -64, 319, pvp);
         if (!server.equals("SafeRoom")) {
@@ -126,6 +127,9 @@ final class DemoRegions {
                 regs.add(region("safe_camp", "protected", OW, "Safe camp", new long[]{1480, 60, 180, 1520, 100, 220}, 20, "arena_north"));
                 set(regs, "safe_camp", "pvp", "deny");
                 set(regs, "arena_north", "totem-place", "deny");
+                regs.add(arena(region("colosseum", "arena", OW, "Colosseum", new long[]{1650, 40, 120, 1734, 140, 204}, 10, ""), "circle", 42, 192, 9, 12)); // SU-195: a battle running
+                regs.add(arena(region("ash_pit", "arena", OW, "Ash Pit", new long[]{1300, 50, 320, 1419, 110, 423}, 10, ""), "hexagon", 60, 0, 0, 0));
+                set(regs, "colosseum", "graves-open", "deny");
             }
             case "Sanctuary" -> {
                 town(regs, OW, "haven", "Haven", 40, 80, 3);
@@ -296,6 +300,31 @@ final class DemoRegions {
         r.add("flags", new JsonObject());
         r.addProperty("version", 3 + Math.abs(id.hashCode()) % 20);
         r.addProperty("updatedAt", System.currentTimeMillis() - (Math.abs(id.hashCode()) % 40) * 86_400_000L);
+        return r;
+    }
+
+    /** An arena as Region Guard's api 12 reads it (SU-195): its shape and battle summary; {@code left} seconds of a running battle, 0 for none. */
+    private static JsonObject arena(JsonObject r, String shape, int radius, int left, int fightersLeft, int fighters) {
+        r.addProperty("shape", shape);
+        JsonObject a = new JsonObject();
+        a.addProperty("radius", radius);
+        a.add("exit", com.google.gson.JsonNull.INSTANCE);
+        a.addProperty("battleSeconds", 300);
+        a.addProperty("secondsLeft", left);
+        a.addProperty("fighters", fighters);
+        a.addProperty("fightersLeft", fightersLeft);
+        a.addProperty("pvp", left > 0);
+        a.addProperty("combatLog", true);
+        a.addProperty("loginSeconds", 60);
+        JsonArray profiles = new JsonArray();
+        profiles.add("ruins_small");
+        a.add("profiles", profiles);
+        a.addProperty("random", false);
+        a.addProperty("nextProfile", "ruins_small");
+        a.addProperty("lastProfile", "ruins_small");
+        a.addProperty("lastGrownAt", System.currentTimeMillis() - 3_600_000L);
+        a.addProperty("regrowing", left > 0 ? -1 : 64);
+        r.add("arena", a);
         return r;
     }
 
