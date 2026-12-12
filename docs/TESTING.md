@@ -3691,3 +3691,41 @@ Two read-only reviews, one of the mod's arena and raid kit actions and one of th
 **Found by the full build, fixed:** the lang check refuses a label key made by joining text, so the Action log pane's kind labels are a literal list again, one for each of the 36 kinds, with a lookup that cannot run past its end.
 
 **Still never seen, and untested in game and on the network (everything from SU-186 to SU-196):** an arena's page on BlueMap; the settings keys, SCHEDULE and RAID KITS on a phone; a Moderator's greyed keys; the in-game Action log pane's kinds list. The dated sections above hold the step-by-step checks.
+
+## 2026-12-12: the KITS item browser in RAID KITS and GIVE BACK (SU-197; D927, D932 to D936; set BS)
+
+The staff panel only; the game servers' side is unchanged (they already took an item's data, a raid kit's icon and data on GIVE BACK).
+
+**Tests:** JUnit 243/243, one new: `RaidKitsTest.the_raid_kit_editor_and_give_back_keep_an_items_data` (a stack with data saved and sent as it is, MAKE IT THE ICON with data, FIRST ITEM as no icon, a refused icon never sent, GIVE BACK with data, too much data or too many items never sent). The full builds of the panel and the mod pass; no GameTest is needed (no rule on a game server changed).
+
+**Seen in the demo (`--demo`, an Owner):**
+- Computer, 1320 wide with the chat open: RAID KITS › Scout kit › EDIT shows the browser, the contents (3 of 36) and the drawer under the contents. A click on Cobblestone adds it at the end and "Items changed, not saved" shows; the count box set to 12; SAVE ITEMS: "Saved.", "The items as saved." and 4 stacks. Bread chosen, MAKE IT THE ICON: the icon box reads Bread; FIRST ITEM: "The first item (Iron sword)". The bin's first click arms SURE? REMOVE, the second takes the stack out; UNDO puts the list back. DONE with items not saved says so; a second DONE leaves for RAID KITS.
+- GIVE BACK… on BrickLayerTom's Boulderbrook stash: the window with the browser; "ap" finds 3 items; Golden Apple chosen and lit; a count of 0 is refused in the window ("A count of 1 to 6,400, please."); 3: the window closes, "Given back into the stash.", the stash holds 3 golden apples.
+- Phone (375): the editor as a column, a search list ("ap", tap Golden Apple: added and chosen, with its count, MAKE IT THE ICON and the tap bin); GIVE BACK as a window with the list ("bre", Bread chosen).
+- KITS after the change, 1600 wide: a click adds a stack ("Saving…", then "Saved"); the bin takes it out on the second press and saves. Drag events sent to the grid: an item dropped on slot 1 goes first; a stack dragged from slot 1 onto slot 4 lands third; drag data that is not the panel's own is ignored; a stack dropped twice on the bin is removed.
+
+**Not seen:** a real mouse drag (the drag events were sent by script); a Moderator's view (the demo logs in as an Owner); a raid kit holding an item a server's mods lack; a stale SAVE ITEMS; GIVE BACK refused by the game.
+
+**As before:** a stack the game refuses in a raid kit is named in the message line; it is not outlined in red as in KITS (D871 is KITS' own).
+
+**Untested on the network (all of it):**
+1. RAID KITS › a kit › EDIT: add items from the browser, including one with data (a potion or an enchanted book from the picture export); SAVE ITEMS; a Raid Kit Shop in game shows the stacks with their data.
+2. MAKE IT THE ICON on the potion: the shop in game shows it as the kit's icon; FIRST ITEM shows the first stack again.
+3. Change the kit in game, then SAVE ITEMS on the page: refused with "It was changed since you read it", the items not saved kept to save again or UNDO.
+4. GIVE BACK an item with data to a player's stash on a server: their Raid Stash block holds it with its data. GIVE BACK 100 of an item: two stacks.
+5. On a phone: add an item to a raid kit by the search list and save; GIVE BACK by the list.
+6. As a Moderator: EDIT opens the kit read only (no browser, no bin, the drawer's boxes greyed, "Admin"); GIVE BACK… is greyed.
+7. KITS › EDIT as before: add, move, count, bin, MAKE IT THE ICON, the refused stack's red outline (D871).
+
+### The audit of SU-197 (2026-12-12)
+
+A fresh read-only review of `itemedit.js`, the KITS change against the last commit, `raidkits.js`, the CSS and the new test. No KITS regressions, no security or permission gaps. Six defects, all fixed:
+1. SAVE ITEMS cleared whatever list was in the editor when its answer came: an item added while it was on its way was lost, and a late answer could clear another kit's list. Only the list that was sent, on that kit, is cleared now.
+2. A refused SAVE ITEMS (the kit changed elsewhere) kept the list but said "here it is as it is now", and a second press silently saved over the other change with the fresh stamp. The list keeps the stamp it was started from; a refusal says what happened and that a second press puts the list over that change; the page's own changes to the kit (name, price, icon) move the list's stamp along.
+3. The wheel and count box stopped at 64, so a raid kit's larger stack was lowered by turning the wheel up and could not be typed. A raid kit's stack takes up to 9,999 (the panel's own limit); KITS stays at 64; the wheel never lowers a count going up.
+4. The bin's second press removed the stack it was first pressed for, even after another was chosen, moved or counted. It removes only that stack of that same list, and reads SURE? only for the chosen stack.
+5. A guide line ended "as it is now": it reads "the page shows the kit as saved".
+6. In GIVE BACK the chosen item was no longer lit after a new search; it is.
+Also: the bin ignores a stack number past the end of the list; a missing stack limit reads as 36.
+
+**Seen in the demo after the fixes:** the bin pressed for Iron sword, Bread chosen, the bin pressed once (arms for Bread), twice (Bread gone); counts 200 and 9,999 kept, the wheel up at 9,999 changes nothing, down gives 9,998, 10,000 refused ("A count of 1 to 9,999, please."); the price changed with items waiting, then SAVE ITEMS: "Saved."; the kit's items changed through the panel's own address meanwhile, then SAVE ITEMS: the "Not saved: the kit was changed elsewhere…" line and the list kept, a second press: "Saved."; an item added right after pressing SAVE ITEMS stays, marked not saved. JUnit 243/243; the panel's and the mod's full builds pass.

@@ -1,5 +1,14 @@
 # BSP staff web panel: changelog
 
+## [Unreleased]
+
+### Changed
+- ARENAS › RAID KITS: EDIT on a raid kit opens it as its own page, laid out as KITS › EDIT (SU-197; D927, D932 to D934): the item browser on the left (search by English name or id, a chip per creative tab; an item with data keeps it), the contents in the middle as a 9-wide grid up to the network's limit, and the kit's name, description, price and paid in, icon and DELETE beside them (under them when the chat column leaves too little room). An item is dropped between stacks or on an empty slot, or clicked to add it at the end; a stack is dragged to move it; the wheel or the count box sets a count; the bin takes a stack out on a second press. The items still go together with SAVE ITEMS, UNDO puts back the list as read, and leaving with items not saved asks again within three seconds. A raid kit's stack may hold up to 9,999 (a kit's up to 64, as before). If the kit was changed elsewhere after the first edit, SAVE ITEMS is refused and says so; a second press puts the list over that change. An edit made while SAVE ITEMS is on its way stays, marked not saved. The cards on RAID KITS show the kit's icon, strip, price, switch and EDIT.
+- A raid kit's icon can be set: MAKE IT THE ICON on a chosen stack, an item dropped on the icon box, or FIRST ITEM to show slot 1 again (D934).
+- GIVE BACK… on each stash of a player's RAIDS section opens a window with the same item browser, the chosen item with its id and data, and a count from 1 to 6,400; an item with data keeps it; a refusal stays in the window (D935).
+- On a phone, a raid kit's items and GIVE BACK use the browser as a search list: type part of a name or id, tap a row (D936). KITS is still changed on a computer only.
+- The KITS editor's item browser, contents grid and bin are one shared piece (`itemedit.js`) used by KITS, RAID KITS and GIVE BACK; KITS looks and works as before, except that the bin's second press removes only the stack it was pressed for (choosing, moving or counting a stack in between asks again). RAID KITS asks for the item pictures itself instead of waiting for KITS to be opened.
+
 ## [0.14.0] - 2026-12-10
 
 The ARENAS tab. Needs BSP-Server Utilities 0.30.0 on the game servers, with BSP Region Guard 0.11.0 or newer and BSP-Core 1.31.0 for the keys that change anything; a server on older versions shows its arenas read only, and the rest of the panel works as in 0.13.0.

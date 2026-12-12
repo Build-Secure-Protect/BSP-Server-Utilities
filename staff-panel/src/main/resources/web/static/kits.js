@@ -6,7 +6,8 @@
 // (D839); Admins and Owners change, each change with the stamp the kit was read at. Servers with kits switched off are
 // named above the grid (D863). From BSP-Core 1.29.1 (SU-177): a refused stack is outlined in red with "Not saved" and
 // PUT BACK AS SAVED (D871, D872), and a change another server's change replaced at the same moment gets a gold line on the
-// kit's page and in the editor (D874). Text from the network is set with textContent only.
+// kit's page and in the editor (D874). The item browser, the contents grid and the bin are ItemEdit's, shared with RAID KITS
+// (SU-197). Text from the network is set with textContent only.
 
 const KitsTab = (() => {
   const FILTERS = ["All", "On", "Off", "In the browser", "Hidden", "First join", "Free"];
@@ -53,19 +54,7 @@ const KitsTab = (() => {
     if (k.grant === "SERVERS") return "First join · " + ((k.grantServers || []).length ? k.grantServers.join(", ") : "every server");
     return "";
   }
-  function pic(item, size) {
-    const ix = item && typeof Pictures !== "undefined" ? Pictures.indexOf(item, "") : -1;
-    const p = ix >= 0 ? Pictures.icon(ix, size) : null;
-    if (p) return p;
-    const l = el("span", "shletters", String(item || "?").replace(/^.*:/, "").split("_").map((w) => w.charAt(0)).join("").slice(0, 2).toUpperCase());
-    l.style.width = l.style.height = size + "px"; return l;
-  }
-  function itemName(item) {
-    const ix = typeof Pictures !== "undefined" ? Pictures.indexOf(item, "") : -1, cat = typeof Pictures !== "undefined" ? Pictures.ready() : null;
-    if (cat && ix >= 0 && cat.items[ix] && cat.items[ix].name) return cat.items[ix].name;
-    const w = String(item || "").replace(/^.*:/, "").replace(/_/g, " ");
-    return w.charAt(0).toUpperCase() + w.slice(1);
-  }
+  const pic = ItemEdit.pic, itemName = ItemEdit.name; // SU-197: the item editor KITS shares with RAID KITS
   const iconOf = (k) => k.icon && k.icon.item ? k.icon.item : (k.items || [])[0] ? k.items[0].item : "";
   function key(text, cls, fn) { const b = el("button", "wdkey" + (cls ? " " + cls : ""), text); b.type = "button"; if (fn) b.addEventListener("click", fn); return b; }
   const admin = () => typeof me !== "undefined" && me && (me.rank === "ADMIN" || me.rank === "OWNER");
@@ -273,26 +262,12 @@ const KitsTab = (() => {
   function slots(k, opts) {
     opts = opts || {};
     const max = Math.max((st.page && st.page.choices && st.page.choices.maxItems) || 36, (k.items || []).length);
-    const g = el("div", "ktslots" + (opts.small ? " sm" : ""));
-    const items = opts.items || k.items || [];
-    for (let i = 0; i < max; i++) {
-      const it = items[i];
-      // in the editor the refused list's stack; on the page (the saved list) a saved stack refused with another change
-      const why = opts.editing && st.bad && st.bad.id === k.id && st.bad.row === i ? st.bad
-        : !refusedDraft() || !opts.editing ? (st.badOther && st.badOther.id === k.id && st.badOther.row === i ? st.badOther : null) : null;
-      const bad = !!it && !!why;
-      const s = el(opts.editing ? "button" : "span", "ktslot" + (it ? "" : " e") + (opts.editing && st.sel === i && it ? " sel" : "") + (bad ? " bad" : ""));
-      if (opts.editing) s.type = "button";
-      if (it) {
-        s.appendChild(pic(it.item, opts.small ? 18 : 28));
-        if (it.count > 1) s.appendChild(el("span", "ktn", String(it.count)));
-        s.title = itemName(it.item) + " × " + it.count + "\n" + it.item + (it.nbt ? "\n" + (it.nbt.length > 300 ? it.nbt.slice(0, 300) + "…" : it.nbt) : "");
-        s.setAttribute("aria-label", itemName(it.item) + " × " + it.count + (bad ? ", not saved" : ""));
-        if (bad) s.title = "Not saved: " + why.message + "\n" + s.title;
-      }
-      if (opts.editing) editSlot(s, i, it, items);
-      g.appendChild(s);
-    }
+    const rows = opts.items || k.items || [];
+    // in the editor the refused list's stack; on the page (the saved list) a saved stack refused with another change
+    const why = (i) => { const w = opts.editing && st.bad && st.bad.id === k.id && st.bad.row === i ? st.bad
+      : !refusedDraft() || !opts.editing ? (st.badOther && st.badOther.id === k.id && st.badOther.row === i ? st.badOther : null) : null; return w ? w.message : null; };
+    const g = ItemEdit.grid({ items: rows, max, small: opts.small, editing: opts.editing, sel: st.sel, why,
+      select: (i) => { st.sel = i; draw(); }, list: () => items(), edit: (l, sel) => { st.sel = sel; edit(l); } });
     if (k.missing > 0) g.appendChild(el("div", "shgone ktspan", k.missing + (k.missing === 1 ? " item is" : " items are") + " not shown: " + (st.page && st.page.server || "this server") + " cannot read them (a mod not loaded there)."));
     return g;
   }
@@ -582,26 +557,6 @@ const KitsTab = (() => {
       loadKit(false);
     });
   }
-  function editSlot(s, i, it, list) {
-    if (it) {
-      s.draggable = true;
-      s.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", "slot:" + i); e.dataTransfer.effectAllowed = "move"; });
-      s.addEventListener("click", () => { st.sel = st.sel === i ? null : i; draw(); });
-      s.addEventListener("wheel", (e) => { // the wheel sets the count, as the in-game editor
-        e.preventDefault();
-        const l = items(), c = l[i]; if (!c) return;
-        c.count = Math.max(1, Math.min(64, c.count + (e.deltaY < 0 ? 1 : -1))); edit(l);
-      }, { passive: false });
-    }
-    s.addEventListener("dragover", (e) => { e.preventDefault(); s.classList.add("drop"); });
-    s.addEventListener("dragleave", () => s.classList.remove("drop"));
-    s.addEventListener("drop", (e) => {
-      e.preventDefault(); s.classList.remove("drop");
-      const d = e.dataTransfer.getData("text/plain"), l = items(), at = Math.min(i, l.length);
-      if (d.startsWith("slot:")) { const from = Number(d.slice(5)); if (from === at || !l[from]) return; const [x] = l.splice(from, 1); l.splice(from < at ? at - 1 : at, 0, x); st.sel = from < at ? at - 1 : at; edit(l); }
-      else if (d.startsWith("item:")) { const x = JSON.parse(d.slice(5)); l.splice(at, 0, { item: x.item, count: 1, nbt: x.nbt || "" }); st.sel = at; edit(l); }
-    });
-  }
   function drawEditor(box) {
     const p = st.page, k = p.kit;
     const head = el("div", "wdhead");
@@ -618,84 +573,21 @@ const KitsTab = (() => {
     offBar(box, k);
     if (lockedFor(k)) { box.appendChild(el("div", "shwarn", missingWords(p.server))); return; }
     const wrap = el("div", "shed");
-    wrap.appendChild(browserBox());
+    const add = (it) => { const l = items(); l.push({ item: it.item, count: 1, nbt: it.nbt || "" }); st.sel = l.length - 1; edit(l); };
+    wrap.appendChild(ItemEdit.browser({ st: ed, keep: "kted", add, say: (t) => { say(t, false); draw(); } }));
     const mid = el("div", "shedpage");
     const list = items();
     const ch = el("div", "wdtrow"); ch.appendChild(el("span", "sect grow", "CONTENTS")); ch.appendChild(el("span", "mono mu wdsmall", list.length + " of " + ((p.choices && p.choices.maxItems) || 36) + " stacks")); mid.appendChild(ch);
     mid.appendChild(slots(k, { editing: true, items: list }));
     mid.appendChild(el("div", "note", "Drop an item between stacks to put it there, or on an empty slot to add it at the end; drag a stack to move it; the wheel over a stack sets its count. A kit is a list of stacks, as in game."));
     const sel = st.sel !== null && list[st.sel] ? list[st.sel] : null;
-    if (sel) {
-      const row = el("div", "wdtrow ktselrow");
-      row.appendChild(pic(sel.item, 24)); row.appendChild(el("span", "grow", itemName(sel.item) + " · " + sel.item));
-      const n = el("input", "wdin shin mono ktcount"); n.type = "number"; n.min = 1; n.max = 64; n.value = sel.count; n.dataset.keep = "kt:count";
-      n.addEventListener("change", () => { const v = Math.round(Number(n.value)); if (v >= 1 && v <= 64) { const l = items(); l[st.sel].count = v; edit(l); } else { say("A count of 1 to 64, please.", false); draw(); } });
-      row.appendChild(el("span", "mu wdsmall", "Count")); row.appendChild(n);
-      row.appendChild(key("MAKE IT THE ICON", null, () => change("/api/kits/icon", { id: k.id, icon: { item: sel.item, nbt: (sel.nbt || "").length <= 4096 ? sel.nbt || "" : "" }, edited: stamp() })));
-      mid.appendChild(row);
-      if (sel.nbt) mid.appendChild(el("div", "mono mu wdsmall ktnbt", sel.nbt.length > 400 ? sel.nbt.slice(0, 400) + "…" : sel.nbt));
-    }
-    // the bin: SURE? REMOVE within three seconds
-    const armed = st.armed.key === "remove" && Date.now() - st.armed.at < 3000;
-    const bin = el("div", "shbin" + (armed ? " hot" : ""), armed ? "SURE? REMOVE: drop it again, or click here" : "Drop a stack here to take it out (the stacks after it move up)");
-    bin.addEventListener("dragover", (e) => { e.preventDefault(); bin.classList.add("hot"); });
-    bin.addEventListener("dragleave", () => { if (!armed) bin.classList.remove("hot"); });
-    const removeAt = (from) => {
-      if (st.armed.key === "remove" && st.armed.from === from && Date.now() - st.armed.at < 3000) { st.armed = { key: "", at: 0 }; const l = items(); l.splice(from, 1); st.sel = null; edit(l); return; }
-      st.armed = { key: "remove", at: Date.now(), from }; draw();
-      setTimeout(() => { if (st.armed.key === "remove") { st.armed = { key: "", at: 0 }; draw(); } }, 3100);
-    };
-    bin.addEventListener("drop", (e) => { e.preventDefault(); const d = e.dataTransfer.getData("text/plain"); if (d.startsWith("slot:")) removeAt(Number(d.slice(5))); });
-    bin.addEventListener("click", () => { if (armed && typeof st.armed.from === "number") removeAt(st.armed.from); else if (sel) removeAt(st.sel); });
-    mid.appendChild(bin);
+    if (sel) mid.appendChild(ItemEdit.chosen(sel, { keep: "kt", say: (t) => { say(t, false); draw(); },
+      count: (v) => { const l = items(); l[st.sel].count = v; edit(l); },
+      icon: (row) => change("/api/kits/icon", { id: k.id, icon: row, edited: stamp() }) }));
+    mid.appendChild(ItemEdit.bin({ st, items: list, sel: sel ? st.sel : null, redraw: draw, remove: (from) => { const l = items(); if (!l[from]) return; l.splice(from, 1); st.sel = null; edit(l); } }));
     wrap.appendChild(mid);
     wrap.appendChild(drawer(p, k));
     box.appendChild(wrap);
-  }
-  function browserBox() {
-    const b = el("div", "shbrowser");
-    b.appendChild(el("div", "shlab", "ITEMS"));
-    const cat = typeof Pictures !== "undefined" ? Pictures.ready() : null;
-    const add = (it) => { const l = items(); l.push({ item: it.item, count: 1, nbt: it.nbt || "" }); st.sel = l.length - 1; edit(l); };
-    if (!cat) {
-      b.appendChild(el("div", "note", "No item pictures yet (an admin's /su icons makes them). Type an item id to add it."));
-      const i = input(ed.typed, "mono", "minecraft:iron_ingot"); i.dataset.keep = "kted:typed"; i.addEventListener("input", () => { ed.typed = i.value.trim().toLowerCase(); });
-      b.appendChild(i);
-      b.appendChild(key("ADD AT THE END", "pri", () => { if (/^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(ed.typed)) add({ item: ed.typed }); else { say("An item id is like minecraft:iron_ingot.", false); draw(); } }));
-      return b;
-    }
-    const q = input(ed.q, null, "Search items or ids"); q.dataset.keep = "kted:q";
-    q.addEventListener("input", () => { ed.q = q.value; drawItems(add); });
-    b.appendChild(q);
-    const tabs = el("div", "wdchips shbtabs");
-    [-1, ...cat.tabs.map((_, i) => i)].forEach((i) => {
-      const c = el("button", "wdchip" + (ed.tab === i ? " on" : ""), i < 0 ? "All" : cat.tabs[i].name); c.type = "button";
-      c.addEventListener("click", () => { ed.tab = i; tabs.querySelectorAll(".wdchip").forEach((x) => x.classList.toggle("on", x === c)); drawItems(add); });
-      tabs.appendChild(c);
-    });
-    b.appendChild(tabs);
-    const count = el("div", "mu wdsmall"); count.id = "ktedcount"; b.appendChild(count);
-    const grid = el("div", "shitems"); grid.id = "ktitems"; b.appendChild(grid);
-    b.appendChild(el("div", "note", "Drag an item onto the contents, or click it to add it at the end. Items with data keep it."));
-    setTimeout(() => drawItems(add), 0);
-    return b;
-  }
-  function drawItems(add) {
-    const grid = $("ktitems"), count = $("ktedcount"), cat = Pictures.ready(); if (!grid || !cat) return;
-    grid.textContent = "";
-    const t = ed.q.trim().toLowerCase();
-    let list = ed.tab >= 0 && cat.tabs[ed.tab] ? cat.tabs[ed.tab].items.map((i) => [cat.items[i], i]) : cat.items.map((it, i) => [it, i]);
-    if (t) list = list.filter(([it]) => it && (String(it.name || "").toLowerCase().includes(t) || it.id.includes(t)));
-    count.textContent = list.length + (list.length === 1 ? " item" : " items") + (list.length > 120 ? " · the first 120 shown" : "");
-    list.slice(0, 120).forEach(([it]) => {
-      if (!it) return;
-      const c = el("button", "shitem"); c.type = "button"; c.title = (it.name || it.id) + "\n" + it.id; c.draggable = true;
-      c.appendChild(pic(it.id, 32));
-      const data = { item: it.id, nbt: it.nbt || "" };
-      c.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", "item:" + JSON.stringify(data)); e.dataTransfer.effectAllowed = "copy"; });
-      c.addEventListener("click", () => add(data));
-      grid.appendChild(c);
-    });
   }
   // the drawer: KIT and WHO AND WHERE; each field saved as it is changed
   function chip(text, on, fn, disabled) { const c = el("button", "wdchip ktopt" + (on ? " on" : ""), text); c.type = "button"; c.disabled = !!disabled; c.addEventListener("click", fn); return c; }
@@ -728,8 +620,7 @@ const KitsTab = (() => {
     iconRow.addEventListener("dragleave", () => iconRow.classList.remove("drop"));
     iconRow.addEventListener("drop", (e) => {
       e.preventDefault(); iconRow.classList.remove("drop");
-      const dd = e.dataTransfer.getData("text/plain"); let it = null;
-      if (dd.startsWith("item:")) it = JSON.parse(dd.slice(5)); else if (dd.startsWith("slot:")) it = items()[Number(dd.slice(5))];
+      const dd = ItemEdit.dropped(e), it = !dd ? null : "slot" in dd ? items()[dd.slot] : dd;
       if (it) change("/api/kits/icon", { id: k.id, icon: { item: it.item, nbt: (it.nbt || "").length <= 4096 ? it.nbt || "" : "" }, edited: stamp() });
     });
     if (k.icon && k.icon.item) iconRow.appendChild(key("FIRST ITEM", "ghost", () => change("/api/kits/icon", { id: k.id, icon: null, edited: stamp() })));

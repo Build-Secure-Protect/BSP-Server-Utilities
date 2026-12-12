@@ -263,4 +263,46 @@ class RaidKitsTest {
         assertTrue(r.desk.stash(admin, obj("{\"op\":\"clear\",\"server\":\"Sanctuary\"," + who + "}")).get("message").getAsString().startsWith("Sanctuary is not sending"));
         assertEquals(before, r.sent.size());
     }
+    @Test
+    void the_raid_kit_editor_and_give_back_keep_an_items_data() { // SU-197 (D932 to D936): what the shared item editor sends
+        Rig r = new Rig();
+        Account admin = account(Rank.ADMIN);
+        JsonObject list = r.desk.list(admin, false);
+        long edited = kit(list, "scout").get("edited").getAsLong();
+        String potion = "{Potion:\\\"minecraft:healing\\\"}";
+        JsonObject items = r.desk.kit(admin, obj("{\"op\":\"items\",\"id\":\"scout\",\"edited\":" + edited
+                + ",\"items\":[{\"item\":\"minecraft:iron_sword\",\"count\":1,\"nbt\":\"\"},{\"item\":\"minecraft:potion\",\"count\":2,\"nbt\":\"" + potion + "\"}]}"));
+        assertTrue(items.get("ok").getAsBoolean(), "SAVE ITEMS with a stack that has data: " + items.get("message"));
+        JsonObject row = r.last().getAsJsonArray("items").get(1).getAsJsonObject();
+        assertEquals("{Potion:\"minecraft:healing\"}", row.get("nbt").getAsString(), "an item from the browser keeps its data on its way to the game");
+        assertEquals(2, row.get("count").getAsInt());
+
+        long now = items.get("edited").getAsLong();
+        JsonObject icon = r.desk.kit(admin, obj("{\"op\":\"icon\",\"id\":\"scout\",\"edited\":" + now + ",\"icon\":{\"item\":\"minecraft:potion\",\"nbt\":\"" + potion + "\"}}"));
+        assertTrue(icon.get("ok").getAsBoolean(), "MAKE IT THE ICON (D934): " + icon.get("message"));
+        assertEquals("raidkit_icon", r.last().get("action").getAsString());
+        assertEquals("minecraft:potion", r.last().getAsJsonObject("icon").get("item").getAsString());
+        assertEquals("{Potion:\"minecraft:healing\"}", r.last().getAsJsonObject("icon").get("nbt").getAsString(), "the icon keeps its data");
+        assertEquals("minecraft:potion", icon.getAsJsonObject("now").getAsJsonObject("icon").get("item").getAsString());
+        assertEquals("set the icon of raid kit scout", icon.get("panelLog").getAsString());
+        JsonObject first = r.desk.kit(admin, obj("{\"op\":\"icon\",\"id\":\"scout\",\"edited\":" + icon.get("edited").getAsLong() + ",\"icon\":null}"));
+        assertTrue(first.get("ok").getAsBoolean() && r.last().get("icon").isJsonNull(), "FIRST ITEM sends no icon: " + first.get("message"));
+        assertEquals("", first.getAsJsonObject("now").getAsJsonObject("icon").get("item").getAsString(), "the kit shows its first item again");
+        long sent = r.sent.size();
+        assertEquals("The icon, please: an item, or none for the first item.", r.desk.kit(admin, obj("{\"op\":\"icon\",\"id\":\"scout\",\"edited\":1,\"icon\":{\"item\":\"not an item\"}}")).get("message").getAsString());
+        assertEquals(sent, r.sent.size(), "a refused icon is never sent");
+
+        String on = "\"server\":\"frostwarf\",\"player\":\"" + uid("Mossy_Fen") + "\",\"name\":\"Mossy_Fen\"";
+        JsonObject back = r.desk.stash(admin, obj("{\"op\":\"add\",\"item\":\"minecraft:potion\",\"count\":3,\"snbt\":\"" + potion + "\"," + on + "}"));
+        assertTrue(back.get("ok").getAsBoolean(), "GIVE BACK an item with data (D935): " + back.get("message"));
+        assertEquals("arena_stash_add", r.last().get("action").getAsString());
+        assertEquals("{Potion:\"minecraft:healing\"}", r.last().get("snbt").getAsString(), "the item's data goes with it");
+        assertFalse(r.last().get("undo").getAsBoolean(), "a give back is not an undo");
+        assertEquals("gave back 3 minecraft:potion into Mossy_Fen's raid stash on Frostwarf", back.get("panelLog").getAsString());
+        sent = r.sent.size();
+        String big = "x".repeat(RaidKitDesk.SNBT_MAX + 1);
+        assertTrue(r.desk.stash(admin, obj("{\"op\":\"add\",\"item\":\"minecraft:potion\",\"count\":1,\"snbt\":\"" + big + "\"," + on + "}")).get("message").getAsString().startsWith("An item, a count from 1 to"));
+        assertTrue(r.desk.stash(admin, obj("{\"op\":\"add\",\"item\":\"minecraft:potion\",\"count\":" + (RaidKitDesk.COUNT_MAX + 1) + "," + on + "}")).get("message").getAsString().startsWith("An item, a count from 1 to " + RaidKitDesk.COUNT_MAX));
+        assertEquals(sent, r.sent.size(), "too much data or too many items: never sent");
+    }
 }
