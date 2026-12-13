@@ -51,6 +51,8 @@ public final class ClientTutorialAdmin {
     public static final KeyMapping KEY_GO = new KeyMapping("key.bsp_server_utilities.tutorial_go", KeyConflictContext.IN_GAME, InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_G), CATEGORY);
     public static final KeyMapping KEY_UNDO = new KeyMapping("key.bsp_server_utilities.tutorial_undo", KeyConflictContext.IN_GAME, InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_Z), CATEGORY);
     public static final KeyMapping KEY_CANCEL = new KeyMapping("key.bsp_server_utilities.tutorial_cancel", KeyConflictContext.IN_GAME, InputConstants.Type.KEYSYM.getOrCreate(GLFW.GLFW_KEY_DELETE), CATEGORY);
+    /** Opens the tutorial builder (D941): no key at first, set in Controls; it runs {@code /su tutorial}, so the server's own check applies. */
+    public static final KeyMapping KEY_BUILDER = new KeyMapping("key.bsp_server_utilities.tutorial_builder", KeyConflictContext.IN_GAME, InputConstants.UNKNOWN, CATEGORY);
     private static final float YEL_R = 1f, YEL_G = 0.894f, YEL_B = 0.361f, VIO_R = 0.71f, VIO_G = 0.55f, VIO_B = 1f;
 
     private static final TutorialBlobPacket.Collector VIEW_PARTS = new TutorialBlobPacket.Collector();
@@ -67,6 +69,25 @@ public final class ClientTutorialAdmin {
         event.register(KEY_GO);
         event.register(KEY_UNDO);
         event.register(KEY_CANCEL);
+        event.register(KEY_BUILDER);
+    }
+
+    /**
+     * The builder's key (D941): {@code /su tutorial} when the server sent this player that command (it sends only the
+     * commands a player may use, so only editors have it); anyone else gets a short line above the hotbar instead of
+     * the game's "unknown command".
+     */
+    static void openBuilderByKey(Minecraft mc) {
+        net.minecraft.client.multiplayer.ClientPacketListener c = mc.getConnection();
+        if (c == null || mc.player == null) {
+            return;
+        }
+        var su = c.getCommands().getRoot().getChild("su");
+        if (su == null || su.getChild("tutorial") == null) {
+            mc.player.displayClientMessage(Component.literal(Tr.t("tutorial.key_editors")).withStyle(ChatFormatting.GRAY), true);
+            return;
+        }
+        c.sendCommand("su tutorial");
     }
 
     // ------------------------------------------------------------------ the builder's view
@@ -76,7 +97,26 @@ public final class ClientTutorialAdmin {
         if (tag != null) {
             view = tag;
             viewVersion++;
+            if (tag.contains("copy", Tag.TAG_COMPOUND)) {
+                copied = tag.getCompound("copy"); // kept apart, so a view arriving after it cannot lose it (SU-204)
+            }
         }
+    }
+
+    /** What this admin's last COPY did, as the server said, until the builder takes it. */
+    @Nullable
+    private static CompoundTag copied;
+
+    static boolean hasCopied() {
+        return copied != null;
+    }
+
+    /** The last COPY's answer, once: the copies' ids, or why nothing was copied. */
+    @Nullable
+    static CompoundTag takeCopied() {
+        CompoundTag c = copied;
+        copied = null;
+        return c;
     }
 
     @Nullable
@@ -185,6 +225,11 @@ public final class ClientTutorialAdmin {
         while (KEY_CANCEL.consumeClick()) {
             if (live) {
                 key(TutorialKeyPacket.Action.CANCEL);
+            }
+        }
+        while (KEY_BUILDER.consumeClick()) {
+            if (mc.player != null && mc.screen == null && mode == null) {
+                openBuilderByKey(mc); // not while drawing a path or an area: Delete cancels those, the builder reopens after
             }
         }
         if (cardPending && mode != null && mc.player != null && mc.screen == null) {
@@ -377,6 +422,7 @@ public final class ClientTutorialAdmin {
     @SubscribeEvent
     public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         view = null;
+        copied = null;
         mode = null;
         builderPending = null;
         cardPending = false;

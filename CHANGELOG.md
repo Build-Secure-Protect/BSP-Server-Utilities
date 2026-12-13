@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.31.0] - 2026-12-13
+
+Tutorial builder changes: links that open the next popup at once, a key for the builder, and copying points (one alone, or several with their links and paths, so a section can repeat in another branch without a loop). The network protocol is 15, so the modpack and every server update together. Built against BSP-Core 1.31.0, like 0.30.0. Audited before release by two independent reviews (the server's rules and the builder screen).
+
+### Added
+- Tutorials: a link between two points can open the next popup as soon as the one before closes, wherever the player stands, with no path to walk (SU-200). It can be chosen when the point before has no place, or when both points are in the same world and their trigger spheres overlap (the two blocks no further apart than the two radii added). Such a link is not marked as needing a path, and a path drawn before stays stored. Moving a point so the spheres no longer overlap drops the choice, and the link is marked again until a path is drawn. A next point on another server or in another world still goes through TAKE ME THERE, and opens as soon as the player arrives there.
+- The tutorial builder's link drawer shows the ways players can take as cards, each with a sentence: AT ONCE, WALK THERE (a sign over the point shows the way, from a point with no place) and WALKED PATH (SU-201). A way that cannot be chosen stays in the list, faded, with its reason. The drawer says how far apart the two points are and whether their spheres overlap. On the canvas an at-once link is a teal line with », and walking there by the sign is gold dots. The legend and each point's list of links use the same words: at once, walk there, no place, teleport, path, no path.
+- A key that opens the tutorial builder, "Open the tutorial builder" in Controls under BSP-Server Utilities, with no key set at first (SU-202). It runs `/su tutorial`, so only staff who may edit tutorials open it; anyone else sees a short line above the hotbar. It does nothing while a path or an area is being drawn.
+- COPY ▾ on a tutorial point, with THIS POINT ONLY (SU-203): a copy with the same title, icon, popup and radius, no place and no links, so its GO TO BRANCH buttons drop out. It lands below and to the right of the original, picked, and is a draft change like any other. A tutorial holding 64 points refuses it with a red line. Points with no place are marked "no place" over their node on the canvas.
+- Copying several tutorial points with what joins them (SU-204). Shift-click adds or takes away a point and Shift-drag on empty canvas draws a box; the picked points sit in a violet dashed frame that drags them all, and the drawer shows the group with COPY n POINTS and CLEAR. COPY ▾ on a point also has FROM HERE TO THE END, the point and every point after it down every branch, lit on the canvas while the mouse is on it. The copies keep their places, the links between them with their paths and at-once choices, and GO TO BRANCH buttons that name a copied point; links into or out of the group are not copied. They land under the originals, picked, so a section can repeat in another branch without a loop. A copy that would pass 64 points or 128 links is refused whole, with a red line saying why. Copies are made on the server and logged in the Action Log.
+
+### Changed
+- The network protocol is 15 (the builder's copy request, SU-204): the modpack and every server update together.
+
+### Fixed
+- The tutorial builder called a link from a point with no place to a placed point "opens at once", but players were guided there by the sign and had to walk (SU-201). It reads "walk there" now, and AT ONCE can be chosen for it.
+
 ## [0.30.0] - 2026-12-10
 
 The game servers' side of the staff web panel's ARENAS tab (panel 0.14.0): arenas, their schedules, terrain profiles, loot tiers and raid stashes through BSP Region Guard, and raid kits through BSP-Core. Built against BSP-Core 1.31.0 and BSP Region Guard 0.11.1 (both optional; Region Guard 0.11.0 has the same api). Every server moves to BSP-Core 1.31.0 together. A server on Region Guard older than 0.11.0 or BSP-Core older than 1.31.0 has its arenas read only. The network protocol is still 14, so a mixed client and server still connect. Audited before release: a missing field is never read as "clear this", a panel's long text never reaches the Action Log whole, and one GIVE BACK makes at most 100 stacks.

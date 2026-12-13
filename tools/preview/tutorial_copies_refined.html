@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tutorial Builder: At-once Links and Copies, Refined</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;600&display=swap">
+<style>
+/* The refined tutorial builder (D719 to D744: AV A, AW A, AX A, AY A, AZ A). Sample tutorials and places; each frame is 480 x 270 GUI px (1920 x 1080 at GUI scale 4), large ones drawn at 1.5x. */
+:root{ --bg:#f3f1ea; --panel:#ffffff; --line:#d9d4c7; --fg:#1a1b20; --muted:#5f6472; --acc:#7a4fd6; --board:#e7e3d8;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif; --mono:"IBM Plex Mono",ui-monospace,monospace; color-scheme:light; }
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --fg:#e8eaf0; --muted:#9aa3b5; --acc:#b58cff; --board:#0b0d11; color-scheme:dark; } }
+:root[data-theme="dark"]{ --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --fg:#e8eaf0; --muted:#9aa3b5; --acc:#b58cff; --board:#0b0d11; color-scheme:dark; }
+body{ background:var(--bg); color:var(--fg); font-family:var(--body); margin:0; font-size:14px; line-height:1.5; }
+.wrap{ max-width:1180px; margin:0 auto; padding:28px 16px 56px; display:flex; flex-direction:column; gap:30px; }
+h1{ font-size:clamp(22px,3.4vw,32px); margin:0; letter-spacing:-.01em; } h2{ font-size:20px; margin:0; } h3{ font-size:16px; margin:0; color:var(--acc); }
+.lede{ color:var(--muted); margin:0; max-width:84ch; }
+section{ display:flex; flex-direction:column; gap:12px; min-width:0; }
+.set{ border-top:2px solid var(--line); padding-top:18px; display:flex; flex-direction:column; gap:22px; }
+.card{ background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:14px; display:flex; flex-direction:column; gap:10px; min-width:0; }
+.stage{ background:var(--board); border-radius:4px; padding:14px; display:flex; gap:16px; overflow-x:auto; align-items:flex-start; flex-wrap:wrap; justify-content:center; }
+@media (max-width:760px){ .stage{ flex-wrap:nowrap; justify-content:flex-start; } }
+.cap{ font-size:12px; color:var(--muted); max-width:720px; margin-top:6px; }
+.fw.sm + .cap, .fw.sm ~ .cap{ max-width:480px; }
+ol{ margin:0; padding-left:22px; } ol li{ margin-bottom:8px; max-width:88ch; } ol b{ color:var(--fg); }
+
+/* ---------- the in-game frame ---------- */
+.fw{ width:720px; height:405px; flex:none; position:relative; }
+.fw.sm{ width:480px; height:270px; }
+.f{ --P:#10151C; --S:#0B0E13; --D:#2A2F3A; --H:#3A4150; --M:#9AA3B5; --T:#E6EAF2; --I:#6B7180; --Q:#19D3B0; --G:#FFD23A; --R:#FF6B5C; --V:#B58CFF;
+  position:absolute; left:0; top:0; width:480px; height:270px; transform:scale(1.5); transform-origin:0 0; overflow:hidden;
+  font:500 7px/1.3 var(--body); color:var(--T); background:#0B0E13; }
+.fw.sm .f{ transform:none; }
+.f > svg.world{ position:absolute; inset:0; }
+.dim{ position:absolute; inset:0; background:rgba(5,7,10,.62); }
+.box{ position:absolute; background:var(--P); box-shadow:0 0 0 1px var(--D); }
+.ttl{ font:600 8.5px Oswald,var(--body); letter-spacing:.14em; text-transform:uppercase; color:var(--V); white-space:nowrap; }
+.ttl.q{ color:var(--Q); } .ttl.g{ color:var(--G); }
+.m{ color:var(--M); } .i{ color:var(--I); } .q{ color:var(--Q); } .g{ color:var(--G); } .r{ color:var(--R); } .v{ color:var(--V); }
+.k{ display:inline-grid; place-items:center; height:12px; padding:0 5px; background:var(--S); box-shadow:inset 0 0 0 1px var(--D); color:var(--M); font:600 5.8px Oswald,var(--body); letter-spacing:.1em; text-transform:uppercase; white-space:nowrap; }
+.k.on{ box-shadow:inset 0 0 0 1px var(--V); color:var(--V); }
+.k.v{ background:var(--V); color:#120d1c; box-shadow:none; }
+.k.q{ box-shadow:inset 0 0 0 1px var(--Q); color:var(--Q); } .k.qf{ background:var(--Q); color:#06231d; box-shadow:none; }
+.k.g{ box-shadow:inset 0 0 0 1px var(--G); color:var(--G); } .k.gf{ background:var(--G); color:#231c02; box-shadow:none; }
+.k.r{ box-shadow:inset 0 0 0 1px rgba(255,107,92,.7); color:var(--R); }
+.sm3 .k{ padding:0 3px; font-size:5.2px; }
+.k.big{ height:16px; padding:0 9px; font-size:6.8px; }
+.seg{ display:inline-flex; } .seg .k + .k{ margin-left:-1px; }
+.lbl{ font:600 5.4px Oswald,var(--body); letter-spacing:.12em; color:var(--I); text-transform:uppercase; white-space:nowrap; }
+.bar{ position:absolute; left:0; right:0; top:0; height:20px; display:flex; align-items:center; gap:6px; padding:0 8px; box-shadow:inset 0 -1px 0 var(--D); }
+.x{ color:var(--M); font-weight:600; font-size:8px; }
+.sp{ margin-left:auto; }
+.foot{ position:absolute; left:0; right:0; bottom:0; height:12px; display:flex; align-items:center; gap:10px; padding:0 8px; font-size:5.4px; color:var(--I); box-shadow:inset 0 1px 0 var(--D); background:var(--S); }
+.row{ display:flex; align-items:center; gap:4px; }
+.well{ position:absolute; background:var(--S); box-shadow:inset 0 0 0 1px var(--D); }
+.chip{ display:inline-flex; align-items:center; height:9px; padding:0 3px; font:600 5px Oswald,var(--body); letter-spacing:.08em; text-transform:uppercase; box-shadow:inset 0 0 0 1px var(--D); color:var(--M); white-space:nowrap; }
+.chip.g{ color:var(--G); box-shadow:inset 0 0 0 1px rgba(255,210,58,.5); } .chip.v{ color:var(--V); box-shadow:inset 0 0 0 1px rgba(181,140,255,.5); }
+.chip.q{ color:var(--Q); box-shadow:inset 0 0 0 1px rgba(25,211,176,.5); } .chip.r{ color:var(--R); box-shadow:inset 0 0 0 1px rgba(255,107,92,.5); }
+.field{ height:12px; display:flex; align-items:center; padding:0 4px; background:var(--S); box-shadow:inset 0 0 0 1px var(--D); color:var(--T); font-size:6.2px; }
+.kv{ display:flex; justify-content:space-between; gap:6px; font-size:6px; padding:2px 0; box-shadow:inset 0 -1px 0 #1A1F27; } .kv span:first-child{ color:var(--M); }
+.sw{ width:8px; height:8px; box-shadow:inset 0 0 0 1px rgba(255,255,255,.15); display:inline-block; } .sw.on{ outline:1px solid var(--V); outline-offset:1px; }
+
+/* tree nodes */
+.node{ position:absolute; width:20px; height:20px; transform:translate(-50%,-50%); background:var(--P); box-shadow:inset 0 0 0 1px var(--H); display:grid; place-items:center; font:600 8px Oswald,var(--body); color:var(--T); }
+.node.fork{ box-shadow:inset 0 0 0 1px var(--G); color:var(--G); }
+.node.sel{ box-shadow:inset 0 0 0 1px var(--V), 0 0 0 2px rgba(181,140,255,.35); }
+.node.start{ box-shadow:inset 0 0 0 1px var(--Q); color:var(--Q); }
+.node .lab{ position:absolute; top:22px; left:50%; transform:translateX(-50%); font:500 5.4px var(--body); color:var(--M); white-space:nowrap; }
+.node.sel .lab{ color:var(--V); }
+.node .warn{ position:absolute; right:-4px; top:-4px; width:7px; height:7px; background:var(--R); color:#2a0b07; font:700 5px var(--body); display:grid; place-items:center; border-radius:50%; }
+.tab{ height:20px; display:flex; align-items:center; padding:0 7px; font:600 6px Oswald,var(--body); letter-spacing:.08em; color:var(--I); text-transform:uppercase; white-space:nowrap; box-shadow:inset -1px 0 0 var(--D); }
+.tab.on{ color:var(--V); background:var(--S); box-shadow:inset 0 -2px 0 var(--V), inset -1px 0 0 var(--D); }
+.grid-dots{ background-color:var(--S); background-image:radial-gradient(rgba(154,163,181,.16) .6px, transparent .7px); background-size:10px 10px; }
+.card2{ position:absolute; background:var(--P); box-shadow:inset 0 0 0 1px var(--H); padding:3px 5px; }
+.card2.sel{ box-shadow:inset 0 0 0 1px var(--V), 0 0 0 2px rgba(181,140,255,.3); }
+.card2 .n{ font-weight:600; font-size:6.4px; white-space:nowrap; } .card2 .c{ display:flex; gap:2px; margin-top:2px; }
+.ol{ font-size:6.2px; padding:2px 5px; white-space:nowrap; display:flex; gap:4px; align-items:center; }
+.ol .t{ color:var(--I); font-family:var(--mono); } .ol.sel{ background:#1A1530; box-shadow:inset 2px 0 0 var(--V); color:var(--V); }
+
+/* editor grid */
+.eg{ position:absolute; background-color:var(--S); box-shadow:inset 0 0 0 1px var(--D); }
+.eg .cell-lines{ position:absolute; inset:0; }
+.gb{ position:absolute; display:flex; align-items:center; justify-content:center; gap:3px; font:600 6px Oswald,var(--body); letter-spacing:.1em; color:var(--M); background:rgba(42,47,58,.55); box-shadow:inset 0 0 0 1px var(--H); }
+.gb.img{ background:rgba(25,211,176,.10); color:var(--Q); box-shadow:inset 0 0 0 1px rgba(25,211,176,.5); }
+.gb.sel{ box-shadow:inset 0 0 0 1px var(--V); color:var(--V); background:rgba(181,140,255,.12); }
+.gb.sel::after{ content:""; position:absolute; right:-2px; bottom:-2px; width:4px; height:4px; background:var(--V); }
+.gb.sel::before{ content:""; position:absolute; left:-2px; top:-2px; width:4px; height:4px; background:var(--V); }
+.tool{ display:inline-grid; place-items:center; width:10px; height:11px; background:var(--S); box-shadow:inset 0 0 0 1px var(--D); color:var(--T); font:700 6.4px var(--body); }
+.tool.on{ box-shadow:inset 0 0 0 1px var(--V); color:var(--V); }
+.rt{ background:var(--S); box-shadow:inset 0 0 0 1px var(--D); padding:4px 5px; font-size:6.4px; line-height:1.45; color:var(--T); }
+.rt .caret{ display:inline-block; width:.5px; height:7px; background:var(--V); vertical-align:-1px; margin:0 .5px; }
+.rt .selx{ background:rgba(181,140,255,.28); }
+.btnrow{ display:flex; align-items:center; gap:4px; font-size:6px; padding:2px 4px; box-shadow:inset 0 -1px 0 #1A1F27; }
+.btnrow .job{ color:var(--M); font-size:5.6px; margin-left:auto; }
+.menu{ position:absolute; background:#0E1218; box-shadow:0 0 0 1px var(--H), 0 4px 10px rgba(0,0,0,.6); padding:2px 0; font-size:6px; z-index:3; }
+.menu div{ padding:2px 7px; white-space:nowrap; } .menu .on{ background:#1A1530; color:var(--V); } .menu .sub{ color:var(--M); padding-left:13px; }
+
+/* popup content, as players see it */
+.pc{ position:absolute; }
+.pc h4{ margin:0; font:600 15px Oswald,var(--body); letter-spacing:.04em; color:var(--T); }
+.pc p{ margin:0 0 4px; font-size:7px; line-height:1.45; }
+.img-market{ position:absolute; overflow:hidden; background:
+  linear-gradient(#87b6e6,#cfe3f5 38%, transparent 38%),
+  repeating-linear-gradient(90deg,#d8443b 0 8%,#f3eee4 8% 16%) 0 38%/100% 12% no-repeat,
+  linear-gradient(transparent 50%, #7a5230 50% 56%, #9b6a3d 56% 74%, #6e4a2a 74% 76%, #5c8f3e 76%); box-shadow:0 0 0 1px rgba(255,255,255,.12); }
+.img-market::after{ content:""; position:absolute; left:18%; right:18%; top:58%; height:10%; background:repeating-linear-gradient(90deg,#e7c14b 0 6%,#5fa0d8 6% 12%,#c64f4f 12% 18%,transparent 18% 24%); opacity:.9; }
+.tip{ font-size:6.6px; color:var(--G); }
+.hud-hotbar{ position:absolute; left:149px; bottom:2px; width:182px; height:22px; background:rgba(0,0,0,.45); box-shadow:0 0 0 1px rgba(255,255,255,.28); display:grid; grid-template-columns:repeat(9,1fr); }
+.hud-hotbar i{ box-shadow:inset -1px 0 0 rgba(255,255,255,.12); } .hud-hotbar i:first-child{ box-shadow:inset 0 0 0 1px #fff; }
+.cross{ position:absolute; left:236px; top:131px; width:9px; height:9px; }
+.cross::before,.cross::after{ content:""; position:absolute; background:#fff; opacity:.85; } .cross::before{ left:4px; top:0; width:1px; height:9px; } .cross::after{ top:4px; left:0; height:1px; width:9px; }
+.inset{ position:absolute; box-shadow:0 0 0 1px rgba(255,255,255,.35); overflow:hidden; }
+.inset .il{ position:absolute; left:3px; top:2px; font:600 4.6px Oswald,var(--body); letter-spacing:.14em; color:#fff; opacity:.75; }
+.chat{ position:absolute; left:2px; bottom:28px; width:250px; font-size:6.2px; }
+.chat div{ background:rgba(0,0,0,.5); padding:1px 3px; }
+.chat .lk{ color:var(--G); text-decoration:underline; }
+</style>
+</head>
+<body>
+<style>
+/* sets BT and BU (SU-199): what the builder gains */
+.node.pk{ box-shadow:inset 0 0 0 1px var(--V), 0 0 0 2px rgba(181,140,255,.5); background:#1A1530; }
+.node.pk .lab{ color:var(--V); }
+.node.hl{ box-shadow:inset 0 0 0 1px rgba(181,140,255,.8); background:rgba(181,140,255,.16); }
+.node.hl .lab{ color:#cdb6ff; }
+.node.cp{ box-shadow:inset 0 0 0 1px var(--V), 0 0 0 2px rgba(181,140,255,.5); background:#1A1530; }
+.node.np::after{ content:"no place"; position:absolute; top:-8px; left:50%; transform:translateX(-50%); font:600 4.4px Oswald,var(--body); letter-spacing:.1em; color:var(--I); text-transform:uppercase; white-space:nowrap; }
+.dw{ position:absolute; background:var(--S); box-shadow:inset 0 0 0 1px var(--D); padding:6px; box-sizing:border-box; display:flex; flex-direction:column; gap:3px; }
+.dw .ttl{ font-size:7.5px; }
+.help{ font-size:5.4px; line-height:1.45; color:var(--M); }
+.opt{ box-shadow:inset 0 0 0 1px var(--D); padding:3px 4px; display:flex; gap:4px; align-items:flex-start; font-size:5.6px; line-height:1.35; color:var(--M); }
+.opt b{ display:block; font:600 5.8px Oswald,var(--body); letter-spacing:.1em; text-transform:uppercase; color:var(--T); }
+.opt.on{ box-shadow:inset 0 0 0 1px var(--Q); background:rgba(25,211,176,.07); } .opt.on b{ color:var(--Q); }
+.opt.off{ opacity:.45; }
+.dot{ width:6px; height:6px; border-radius:50%; box-shadow:inset 0 0 0 1px var(--M); flex:none; margin-top:1px; }
+.opt.on .dot{ box-shadow:inset 0 0 0 1px var(--Q); background:radial-gradient(var(--Q) 45%, transparent 50%); }
+.tog{ display:inline-flex; align-items:center; gap:3px; font:600 5.6px Oswald,var(--body); letter-spacing:.1em; text-transform:uppercase; }
+.tog i{ width:12px; height:7px; border-radius:4px; background:var(--D); position:relative; }
+.tog i::after{ content:""; position:absolute; left:1px; top:1px; width:5px; height:5px; border-radius:50%; background:var(--M); }
+.tog.on i{ background:rgba(25,211,176,.4); } .tog.on i::after{ left:6px; background:var(--Q); }
+.flash{ position:absolute; left:50%; transform:translateX(-50%); bottom:16px; background:#1A1530; box-shadow:inset 0 0 0 1px var(--V); color:var(--V); font-size:6px; padding:2px 7px; white-space:nowrap; }
+.tipbox{ position:absolute; background:#0E1218; box-shadow:0 0 0 1px var(--H), 0 4px 10px rgba(0,0,0,.6); padding:3px 5px; font-size:5.6px; line-height:1.4; color:var(--T); z-index:4; }
+.tipbox .m{ font-size:5.2px; }
+.fw.three{ width:720px; height:330px; }
+.f.three{ height:220px; }
+.choice{ display:inline-block; font:600 11px Oswald,var(--body); letter-spacing:.06em; color:var(--acc); }
+</style>
+<style>
+.f.four{ height:220px; }
+.fw.four{ width:720px; height:330px; }
+.boxsel{ position:absolute; border:1px dashed var(--V); background:rgba(181,140,255,.08); }
+.cursor{ position:absolute; width:0; height:0; border-left:4px solid #fff; border-top:4px solid transparent; border-bottom:4px solid transparent; transform:rotate(-35deg); filter:drop-shadow(0 0 1px #000); }
+.flash.bad{ color:var(--R); box-shadow:inset 0 0 0 1px rgba(255,107,92,.7); background:#2a1210; }
+.menu .off{ color:var(--I); }
+</style>
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:8px">
+    <h1>Tutorial builder: at-once links and copies, the refined screens</h1>
+    <p class="lede">The owner's picks (D950: <b>BT B</b>, <b>BU C</b>) with D937 to D949 worked in. A link's ways are cards with a sentence each; an at-once link is a thin teal line with » marks. Picked points sit in a dashed frame; one COPY ▾ key on a point holds the three ways to copy. Each frame is the 480 × 270 GUI-pixel screen (1920 × 1080 at GUI scale 4), drawn 1.5 times bigger; points, places and numbers are samples. Confirm this page (or say what to change) and the build starts at SU-200.</p>
+  </header>
+
+  <div class="set">
+    <h2>1. How players get from one point to the next (BT B)</h2>
+    <section><h3>A link picked: its ways as cards</h3>
+      <div class="stage"><div><div class="fw"><div class="f" id="r1"></div></div>
+        <div class="cap">Picking a link (a click on its line, or on it in a point's link list) opens its drawer: the two points, how far apart they are, and the ways players can take, one card each. The chosen card has a teal ring. Here The Market and Market prices are 2 blocks apart with radius 2 each, so AT ONCE is open; choosing it means this link needs no path (no red mark), and its line turns teal with » marks. A walked path already drawn is kept if AT ONCE is chosen, and used again if WALKED PATH is chosen back.</div></div></div>
+    </section>
+    <section><h3>The drawer in its four cases</h3>
+      <div class="stage"><div><div class="fw four"><div class="f four" id="r2"></div></div>
+        <div class="cap">1: spheres overlap, so both ways are open. 2: from a point with no place (Welcome) to a placed one: AT ONCE or WALK THERE (a sign over the point shows the way); links made before keep WALK THERE. A walked path needs a place to start from, so it is faded with that reason. 3: spheres apart, so AT ONCE is faded with the distance; DRAW PATH. 4: the next point has no place, so there is nothing to choose: it opens at once, as it always has. A next point on another server or in another world keeps TAKE ME THERE, with no cards.</div></div></div>
+    </section>
+  </div>
+
+  <div class="set">
+    <h2>2. Picking several points and copying (BU C)</h2>
+    <section><h3>Shift-drag on empty canvas draws a box</h3>
+      <div class="stage"><div><div class="fw"><div class="f" id="r3"></div></div>
+        <div class="cap">Shift held, a drag on empty canvas draws a violet box; the points inside are picked when the mouse is let go. Shift-click adds or takes away one point. A plain click on another point, or on empty canvas, ends the pick (CLEAR in the drawer does too).</div></div></div>
+    </section>
+    <section><h3>A group picked: the frame, and the group's drawer</h3>
+      <div class="stage"><div><div class="fw"><div class="f" id="r4"></div></div>
+        <div class="cap">The picked points sit inside a violet dashed frame with a tab. Dragging the frame, its tab or any picked point moves them all. The drawer shows the group: the points (a list that ends in "+ n more" when long), the links copied with them and the ones that are not, then <b>COPY 3 POINTS</b> and CLEAR.</div></div></div>
+    </section>
+    <section><h3>COPY ▾ on a point</h3>
+      <div class="stage"><div><div class="fw"><div class="f" id="r5"></div></div>
+        <div class="cap">A point's drawer ends with COPY ▾ and DELETE POINT. The menu: <b>This point only</b> (a copy with no place and no links, D942), <b>From here to the end</b> (the point and every point after it, with the count), <b>The picked points</b> (faded until a group is picked). The mouse on an entry lights the points it takes on the canvas: here The Bank and the four after it. Links into them from outside (Teams Board → Portal Room) are not copied.</div></div></div>
+    </section>
+    <section><h3>After a copy</h3>
+      <div class="stage"><div><div class="fw"><div class="f" id="r6"></div></div>
+        <div class="cap">Copies of a group land under the lowest of the originals, in their own frame, picked, so one drag moves them. They keep their places, their walked paths and AT ONCE between them. The first copy has no link into it, so it shows the red dot of a second start until it is linked in. A line at the foot of the canvas says what happened.</div></div></div>
+      <div class="stage"><div><div class="fw"><div class="f" id="r7"></div></div>
+        <div class="cap">THIS POINT ONLY: the copy lands below and to the right of the original, picked alone, with the same title, popup, icon and radius, "no place" over it and no links (its GO TO BRANCH buttons drop out). Its drawer offers SET TO HERE. When a copy would pass 64 points or 128 links, nothing is copied and the line at the foot turns red (drawn here above it).</div></div></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h3>What this page fixes for the build</h3>
+    <ol>
+      <li><b>A link's ways.</b> Up to three cards: AT ONCE ("Opens as soon as X's popup closes."), WALK THERE ("A sign over Y shows the way; it opens within n blocks.") and WALKED PATH ("Players follow a gold line, and it opens in the sphere."). One is chosen (teal ring and dot). A way that cannot be chosen stays in the list, faded, with its reason in place of its sentence. DRAW PATH (or REDRAW) and REMOVE LINK stay as they are.</li>
+      <li><b>When AT ONCE is open</b> (D938): the point before has no place, or both points are in the same world on the same server with spheres that overlap (the blocks no further apart than the two radii added). Never across servers or worlds: those keep TAKE ME THERE.</li>
+      <li><b>A next point with no place</b>: no cards; the drawer says it opens at once.</li>
+      <li><b>Moving apart</b> (D940): once the spheres no longer overlap, AT ONCE is dropped and the link shows "no path" in red until a path is drawn.</li>
+      <li><b>The canvas lines and legend</b>: gold solid, walked path; teal thin solid with », at once; gold dots, walk there; grey dashes, no place; violet dots, teleport; red dashes, path to draw. A point's link list uses the same words and colours: "path 42", "at once", "walk there", "no place", "teleport", "no path".</li>
+      <li><b>Picking</b>: Shift-click adds or takes away a point; Shift-drag on empty canvas draws a box; a plain click elsewhere or CLEAR ends the pick. Without Shift, the canvas and points behave as now (drag to move or pan, right-drag to link).</li>
+      <li><b>The frame</b>: a violet dashed frame around the picked points with a tab "n POINTS · DRAG TO MOVE"; the frame, the tab or any picked point drags them all.</li>
+      <li><b>The group's drawer</b>: "n points" and their list, "Copied with them: n links", "Not copied: n links", the line about places, then COPY n POINTS and CLEAR. Delete stays one point at a time.</li>
+      <li><b>COPY ▾</b> on a point: This point only · From here to the end (n points) · The picked points (n), faded with no group. The mouse on an entry lights the points it takes.</li>
+      <li><b>What a copy keeps</b> (D942, D943, D945): the title, popup, icon and radius, a fresh id. One point alone: no place, no links, no GO TO BRANCH buttons. A group (picked, or from here to the end): places, the links between copied points with their paths and AT ONCE, GO TO BRANCH buttons naming a copied point moved to its copy; links into or out of the group are not copied.</li>
+      <li><b>Where copies land</b> (D946): a group under the lowest original, in its own frame, picked; one point below and to the right of the original, picked. A line at the canvas foot: "3 points copied" (the server answers, so a refused copy says why).</li>
+      <li><b>Limits</b> (D947): 64 points and 128 links; a copy that would pass either is refused whole: "Only n more points fit (64 a tutorial)" or the same for links, in red.</li>
+      <li><b>Everything a copy makes is the draft's</b>: players see it after PUBLISH, as with every change.</li>
+    </ol>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const add = (f, s) => { f.insertAdjacentHTML("beforeend", s); return f; };
+
+/* ---------------------------------------------------------------- the builder frame */
+const TREE = {
+  w: [22, 92, "W", "Welcome", "start np"], s: [64, 92, "S", "Spawn Hall", "fork"],
+  b: [112, 44, "B", "The Bank"], m: [160, 44, "M", "The Market"], r: [208, 44, "R", "Market prices"], l: [256, 44, "L", "Land Office"],
+  p: [304, 92, "P", "Portal Room"], k: [112, 140, "K", "Starter Kit"], t: [176, 140, "T", "Teams Board"], q: [240, 140, "Q", "Quick quiz", "np"],
+};
+const LINKS = [["w", "s", "walk"], ["s", "b", "path", "Full tour"], ["s", "k", "path", "Quick start"], ["b", "m", "path"], ["m", "r", "now"],
+  ["r", "l", "missing"], ["l", "p", "tp"], ["k", "t", "path"], ["t", "q", "none"], ["t", "p", "tp"]];
+
+/* how each kind of link is drawn: {d: stroke attributes, mark(x, y): extra svg at the middle} */
+const BASE = {
+  path: { d: 'stroke="#FFD23A" stroke-width="1.6"' },
+  tp: { d: 'stroke="#B58CFF" stroke-width="1.2" stroke-dasharray="1 2"' },
+  missing: { d: 'stroke="#FF6B5C" stroke-width="1.2" stroke-dasharray="3 2"' },
+  none: { d: 'stroke="#6B7180" stroke-width="1.2" stroke-dasharray="3 2"' },
+};
+const STYLE_A = Object.assign({}, BASE, {
+  now: BASE.none,
+  walk: { d: 'stroke="#FFD23A" stroke-width="1.4" stroke-dasharray=".2 3" stroke-linecap="round"' },
+});
+const STYLE_B = Object.assign({}, BASE, {
+  now: { d: 'stroke="#19D3B0" stroke-width="1.1"', mark: (x, y) => `<text x="${x - 3}" y="${y + 2.2}" font-family="IBM Plex Sans" font-size="7" font-weight="700" fill="#19D3B0">»</text>` },
+  walk: { d: 'stroke="#FFD23A" stroke-width="1.4" stroke-dasharray=".2 3" stroke-linecap="round"' },
+});
+const STYLE_C = Object.assign({}, BASE, {
+  now: { d: 'stroke="#E6EAF2" stroke-width="2.6"', inner: 'stroke="#0B0E13" stroke-width=".9"', mark: (x, y) => `<rect x="${x - 2.4}" y="${y - 2.4}" width="4.8" height="4.8" transform="rotate(45 ${x} ${y})" fill="#E6EAF2"/>` },
+  walk: { d: 'stroke="#FFD23A" stroke-width="1.4" stroke-dasharray=".2 3" stroke-linecap="round"' },
+});
+
+function linkSvg(nodes, links, style, picked) {
+  let svg = `<svg width="330" height="204" style="position:absolute;inset:0">`;
+  links.forEach(([a, b, k, lab]) => {
+    if (!nodes[a] || !nodes[b]) return;
+    const [x1, y1] = nodes[a], [x2, y2] = nodes[b]; const mx = (x1 + x2) / 2;
+    const d = y1 === y2 ? `M${x1 + 10} ${y1} H${x2 - 10}` : `M${x1 + 10} ${y1} H${mx} V${y2} H${x2 - 10}`;
+    const st = style[k] || BASE.none;
+    const sel = picked && picked[0] === a && picked[1] === b;
+    if (sel) svg += `<path d="${d}" fill="none" stroke="#B58CFF" stroke-opacity=".35" stroke-width="5"/>`;
+    svg += `<path d="${d}" fill="none" ${st.d}/>`;
+    if (st.inner) svg += `<path d="${d}" fill="none" ${st.inner}/>`;
+    const my = y1 === y2 ? y1 : (y1 + y2) / 2, mmx = y1 === y2 ? mx : mx;
+    if (st.mark) svg += st.mark(y1 === y2 ? mx : mx, y1 === y2 ? y1 : y2 === y1 ? y1 : (y1 + y2) / 2);
+    if (lab) svg += `<rect x="${mx + 2}" y="${(y1 + y2) / 2 - 6}" width="${lab.length * 3.3 + 6}" height="9" fill="#0B0E13" stroke="#FFD23A" stroke-opacity=".5" stroke-width=".6"/><text x="${mx + 5}" y="${(y1 + y2) / 2 + .6}" font-family="Oswald, 'Arial Narrow', sans-serif" font-size="5.2" letter-spacing=".5" fill="#FFD23A">${lab.toUpperCase()}</text>`;
+  });
+  return svg + "</svg>";
+}
+
+function nodesHtml(nodes, extra = {}) {
+  return Object.entries(nodes).map(([key, [x, y, g, lab, cls]]) => {
+    const c = (cls || "") + " " + (extra[key] || "");
+    const warn = (extra.warn || []).includes(key) ? '<span class="warn">!</span>' : "";
+    return `<div class="node ${c}" style="left:${x}px;top:${y}px">${g}<span class="lab">${lab}</span>${warn}</div>`;
+  }).join("");
+}
+
+function builder(id, o) {
+  const f = $(id); f.style.background = "#05070a";
+  add(f, `<div class="box" style="left:6px;top:6px;width:468px;height:258px">
+    <div class="bar" style="padding:0 0 0 8px;gap:0"><span class="ttl" style="margin-right:8px">Tutorials</span>
+      <span class="tab on">★ Welcome to BSP</span><span class="tab">Mining 101</span><span class="tab">+</span>
+      <span class="sp g" style="font-size:6px;margin-right:6px;white-space:nowrap">Draft has changes</span><span class="k" style="margin-right:4px">Test</span><span class="k v" style="margin-right:6px">Publish</span><span class="x" style="margin-right:7px">✕</span></div>
+    <div style="position:absolute;left:8px;right:8px;top:23px;height:12px;display:flex;align-items:center;gap:5px;font-size:6px">
+      <span class="lbl">Starts</span><span class="chip q">First join</span><span class="i">· ${Object.keys(o.nodes).length} points · 1 fork</span>${o.strip || ""}<span class="k sp">+ Point</span><span class="k">Tutorial settings</span></div>
+    <div class="well grid-dots" id="${id}-c" style="left:8px;top:38px;width:330px;height:204px;overflow:hidden"></div>
+    <div class="dw" style="left:344px;top:38px;width:116px;height:204px">${o.drawer}</div>
+    <div class="foot"><span>${o.foot || "Shift-click to pick several · Shift-drag a box · drag a picked point to move them all"}</span><span class="sp">${o.legend || ""}</span></div>
+  </div>`);
+  const c = $(id + "-c");
+  c.insertAdjacentHTML("beforeend", (o.under || "") + linkSvg(o.nodes, o.links, o.style, o.picked) + nodesHtml(o.nodes, o.marks || {}) + (o.over || ""));
+  c.insertAdjacentHTML("beforeend", `<div class="row" style="position:absolute;right:5px;bottom:5px"><span class="k">−</span><span class="k">100%</span><span class="k">+</span></div>`);
+}
+
+const LEGEND_A = `<span class="g">━</span> path &nbsp;<span class="g">· · ·</span> walk there &nbsp;<span class="m">┅</span> at once &nbsp;<span class="v">┈</span> teleport &nbsp;<span class="r">┅</span> path to draw`;
+const LEGEND_B = `<span class="g">━</span> path &nbsp;<span class="g">· · ·</span> walk there &nbsp;<span class="q">»</span> at once &nbsp;<span class="m">┅</span> no place &nbsp;<span class="v">┈</span> teleport &nbsp;<span class="r">┅</span> to draw`;
+const LEGEND_C = `<span class="g">━</span> path &nbsp;<span class="g">· · ·</span> walk there &nbsp;<span style="color:#E6EAF2">═◆═</span> at once &nbsp;<span class="m">┅</span> no place &nbsp;<span class="v">┈</span> teleport &nbsp;<span class="r">┅</span> to draw`;
+
+
+/* ---------------------------------------------------------------- refined */
+const LEGEND = `<span class="g">━</span> path &nbsp;<span class="q">»</span> at once &nbsp;<span class="g">· · ·</span> walk there &nbsp;<span class="m">┅</span> no place &nbsp;<span class="v">┈</span> teleport &nbsp;<span class="r">┅</span> to draw`;
+const card = (on, title, text, off) => `<div class="opt ${on ? "on" : ""} ${off ? "off" : ""}"><span class="dot"></span><span><b>${title}</b>${text}</span></div>`;
+const removeKey = `<div class="row" style="margin-top:auto"><span class="k">Remove link</span></div>`;
+const head = (a, b) => `<div class="ttl" style="white-space:nowrap;overflow:hidden;text-overflow:clip">${a} → ${b}</div>`;
+function linkDrawer(kind) {
+  if (kind === "near") return head("The Market", "Market prices") + `
+    <div class="kv"><span>Apart</span><span>2 blocks · spheres overlap</span></div>
+    ${card(true, "At once", "Opens as soon as The Market's popup closes.")}
+    ${card(false, "Walked path", "Players follow a gold line, and it opens in the sphere.")}
+    <div class="row" style="justify-content:flex-end"><span class="k g" style="opacity:.5">Draw path</span></div>` + removeKey;
+  if (kind === "noplace") return head("Welcome", "Spawn Hall") + `
+    <div class="kv"><span>From</span><span class="m">no place</span></div>
+    ${card(false, "At once", "Opens as soon as Welcome's popup closes.")}
+    ${card(true, "Walk there", "A sign over Spawn Hall shows the way; it opens within 2 blocks.")}
+    ${card(false, "Walked path", "Needs a place for Welcome to start from.", true)}` + removeKey;
+  if (kind === "apart") return head("Market prices", "Land Office") + `
+    <div class="kv"><span>Apart</span><span>14 blocks</span></div>
+    ${card(false, "At once", "Only where the spheres overlap: these are 14 blocks apart.", true)}
+    ${card(true, "Walked path", "<span class='r'>Not drawn yet.</span> Players follow a gold line.")}
+    <div class="row" style="justify-content:flex-end"><span class="k gf">Draw path</span></div>` + removeKey;
+  return head("Teams Board", "Quick quiz") + `
+    <div class="kv"><span>To</span><span class="m">no place</span></div>
+    <div class="help" style="margin-top:3px">Quick quiz has no place, so its popup opens as soon as Teams Board's closes.</div>` + removeKey;
+}
+const R_LINKS = [["w", "s", "walk"], ["s", "b", "path", "Full tour"], ["s", "k", "path", "Quick start"], ["b", "m", "path"], ["m", "r", "now"],
+  ["r", "l", "path"], ["l", "p", "tp"], ["k", "t", "path"], ["t", "q", "none"], ["t", "p", "tp"]];
+const R1_LINKS = R_LINKS.map(l => l[0] === "r" && l[1] === "l" ? ["r", "l", "missing"] : l);
+
+builder("r1", { nodes: TREE, links: R1_LINKS, style: STYLE_B, picked: ["m", "r"], drawer: linkDrawer("near"), legend: LEGEND, foot: "Click a line to pick its link · right-drag onto a point to link", marks: { warn: ["r"] } });
+(() => {
+  const f = $("r2"); f.style.background = "#05070a";
+  ["near", "noplace", "apart", "none"].forEach((k, i) => add(f, `<div class="dw" style="left:${8 + i * 118}px;top:8px;width:112px;height:204px">${linkDrawer(k)}</div>`));
+})();
+
+const frame = (x, y, w, h, label) => `<div style="position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;border:1px dashed var(--V);border-radius:4px;background:rgba(181,140,255,.05)"></div>
+  <div style="position:absolute;left:${x}px;top:${y - 9}px;height:9px;padding:0 4px;background:var(--V);color:#120d1c;font:600 5.2px Oswald,var(--body);letter-spacing:.1em;display:flex;align-items:center;border-radius:2px 2px 0 0">${label}</div>`;
+const groupList = `<div style="font-size:5.8px;line-height:1.6">M &nbsp;The Market<br>R &nbsp;Market prices<br>L &nbsp;Land Office</div>`;
+const groupDrawer = (title) => `<div class="ttl">${title}</div>${groupList}
+  <div class="kv"><span>Copied with them</span><span>2 links</span></div>
+  <div class="m" style="font-size:5.4px">M → R <span class="q">at once</span> · R → L <span class="g">path 18</span></div>
+  <div class="kv"><span>Not copied</span><span>2 links</span></div>
+  <div class="m" style="font-size:5.4px">← The Bank · → Portal Room</div>
+  <div class="help">The copies keep their places, so their paths stay true.</div>
+  <div class="row" style="margin-top:auto;gap:3px"><span class="k v">Copy 3 points</span><span class="k">Clear</span></div>`;
+const plain = `<div class="help" style="margin-top:4px">Pick a point to see its popup, its place and its links. Shift-click or Shift-drag to pick several.</div>`;
+
+builder("r3", { nodes: TREE, links: R_LINKS, style: STYLE_B, legend: LEGEND, drawer: plain,
+  marks: { m: "hl", r: "hl", l: "hl" },
+  over: `<div class="boxsel" style="left:140px;top:26px;width:140px;height:42px"></div><div class="cursor" style="left:281px;top:66px"></div>` });
+
+builder("r4", { nodes: TREE, links: R_LINKS, style: STYLE_B, legend: LEGEND, drawer: groupDrawer("3 points"),
+  marks: { m: "pk", r: "pk", l: "pk" }, under: frame(144, 28, 128, 36, "3 POINTS · DRAG TO MOVE") });
+
+const pointBank = (keys, extra) => `<div class="ttl">The Bank</div>
+  <div class="kv"><span>Popup</span><span>Full · freezes</span></div>
+  <div class="kv"><span>Place</span><span>BSP-SafeRoom</span></div>
+  <div class="kv"><span></span><span class="m" style="font-family:var(--mono);font-size:5.4px">overworld 160 64 −300</span></div>
+  <div class="kv"><span>Radius (blocks)</span><span><span class="k">−</span> 2 <span class="k">+</span></span></div>
+  <div class="row" style="gap:3px;margin:2px 0;flex-wrap:wrap"><span class="k v">Edit popup</span><span class="k">Set to here</span><span class="k">Go</span></div>
+  <div class="lbl" style="margin-top:2px">Links</div>
+  <div class="row" style="font-size:5.8px">← Spawn Hall <span class="g sp">path 30</span></div>
+  <div class="row" style="font-size:5.8px">→ The Market <span class="g sp">path 42</span></div>
+  ${extra || ""}
+  <div class="row" style="margin-top:auto;gap:3px">${keys}</div>`;
+const menu = `<div class="menu" style="right:6px;bottom:22px">
+  <div>This point only <span class="m">· no place, no links</span></div>
+  <div class="on">From here to the end <span class="m">· 5 points</span></div>
+  <div class="off">The picked points <span>· Shift to pick</span></div></div>`;
+builder("r5", { nodes: TREE, links: R_LINKS, style: STYLE_B, legend: LEGEND,
+  marks: { b: "sel hl", m: "hl", r: "hl", l: "hl", p: "hl" },
+  drawer: pointBank(`<span class="k on">Copy ▾</span><span class="k sp">Delete point</span>`, menu),
+  over: `<div class="tipbox" style="left:4px;top:4px;width:118px">From here to the end: The Bank and the 4 points after it, 4 links with their paths and places. Teams Board → Portal Room is not copied.</div>` });
+
+const AFTER = {};
+Object.entries(TREE).forEach(([k, v]) => { AFTER[k] = [v[0], v[1] - 24, ...v.slice(2)]; });
+Object.assign(AFTER, { m2: [160, 158, "M", "The Market"], r2: [208, 158, "R", "Market prices"], l2: [256, 158, "L", "Land Office"] });
+builder("r6", { nodes: AFTER, links: R_LINKS.concat([["m2", "r2", "now"], ["r2", "l2", "path"]]), style: STYLE_B, legend: LEGEND,
+  drawer: groupDrawer("3 points").replace("Not copied</span><span>2 links", "Not copied</span><span>none").replace("← The Bank · → Portal Room", "Link one into the first copy to use them."),
+  marks: { m2: "cp", r2: "cp", l2: "cp", warn: ["m2"] }, under: frame(144, 142, 128, 36, "3 POINTS · DRAG TO MOVE"),
+  over: `<div class="flash" style="bottom:4px;left:4px;transform:none">3 points copied</div>` });
+
+const ONE = Object.assign({}, TREE, { m2: [184, 100, "M", "The Market", "np"] });
+const pointCopy = `<div class="ttl">The Market</div>
+  <div class="kv"><span>Popup</span><span>Full · freezes</span></div>
+  <div class="kv"><span>Place</span><span class="m">none</span></div>
+  <div class="kv"><span>Radius (blocks)</span><span><span class="k">−</span> 2 <span class="k">+</span></span></div>
+  <div class="row" style="gap:3px;margin:2px 0;flex-wrap:wrap"><span class="k v">Edit popup</span><span class="k">Set to here</span></div>
+  <div class="lbl" style="margin-top:2px">Links</div>
+  <div class="m" style="font-size:5.6px">None yet: right-drag from a point onto this one.</div>
+  <div class="lbl" style="margin-top:2px">Buttons</div>
+  <div style="font-size:5.8px">NEXT <span class="m">Next point</span></div>
+  <div class="row" style="margin-top:auto;gap:3px"><span class="k">Copy ▾</span><span class="k sp">Delete point</span></div>`;
+builder("r7", { nodes: ONE, links: R_LINKS, style: STYLE_B, legend: LEGEND, drawer: pointCopy,
+  marks: { m2: "cp sel", warn: ["m2"] },
+  over: `<div class="flash" style="bottom:4px;left:4px;transform:none">1 point copied</div><div class="flash bad" style="bottom:20px;left:4px;transform:none">Only 2 more points fit (64 a tutorial)</div>` });
+</script>
+</body>
+</html>

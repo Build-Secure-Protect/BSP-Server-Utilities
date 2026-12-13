@@ -3729,3 +3729,107 @@ A fresh read-only review of `itemedit.js`, the KITS change against the last comm
 Also: the bin ignores a stack number past the end of the list; a missing stack limit reads as 36.
 
 **Seen in the demo after the fixes:** the bin pressed for Iron sword, Bread chosen, the bin pressed once (arms for Bread), twice (Bread gone); counts 200 and 9,999 kept, the wheel up at 9,999 changes nothing, down gives 9,998, 10,000 refused ("A count of 1 to 9,999, please."); the price changed with items waiting, then SAVE ITEMS: "Saved."; the kit's items changed through the panel's own address meanwhile, then SAVE ITEMS: the "Not saved: the kit was changed elsewhere…" line and the list kept, a second press: "Saved."; an item added right after pressing SAVE ITEMS stays, marked not saved. JUnit 243/243; the panel's and the mod's full builds pass.
+
+## 2026-12-13: tutorial links that open at once, the game server's side (SU-200; D937 to D940)
+
+The server's rules only; the builder shows nothing of it until SU-201, so nothing in game can choose it yet. A draft saved by a 0.30.0 builder keeps no at-once choice (the builder sends the links without it).
+
+**Tests:** GameTests, four new in `TutorialAtOnceGameTests`:
+- `at_once_is_kept_only_where_the_points_allow_it`: from a point with no place; overlapping and just-touching spheres kept; apart, another world and a next point with no place dropped; no "no path" mark; through the table's text with a path drawn before; a copy without the flag reads as off; a point moved away drops it and moving it back does not choose it again.
+- `an_at_once_link_opens_the_next_popup_wherever_the_player_stands`: NEXT opens the next popup with the player 30 blocks off; a link apart still sends its path; a faded walking popup opens the next point at once; the last NEXT finishes.
+- `at_once_never_crosses_servers_and_opens_on_arrival`: a point on another server is not opened here (the popup closes, the player is sent or told); logging in on that server opens it at once, 700 blocks from its place.
+- `the_builder_save_keeps_at_once_where_allowed`: a builder's save keeps the choice where allowed, refuses it where apart, and can take it off.
+
+**Untested in game (after SU-201, with the builder):**
+1. Two points 2 blocks apart, AT ONCE on their link, PUBLISH: as a player, press NEXT on the first popup after walking away: the second opens at once, no gold line.
+2. A walking popup before an at-once link: walk off while it shows; when it fades, the next popup opens.
+3. Move the second point 20 blocks away with SET TO HERE: the link is marked "no path" again.
+4. A point with no place, then an at-once link to a point on another server: TAKE ME THERE moves the player; the popup opens on arrival, wherever they land.
+5. Log out with an at-once popup next, log in: it opens.
+
+## 2026-12-13: tutorial links that open at once, the builder (SU-201; D937 to D940, D950; set BT B)
+
+The client only: the link drawer's cards, the canvas lines, the words and the legend. The server's rules are SU-200's.
+
+**Tests:** no new GameTest (no server rule changed); GameTests 405/405 from SU-200 still apply; the full `./gradlew build` with `checkLang` passes (0 keys missing).
+
+**Untested in game (all of it; needs a client):**
+1. Two points 2 blocks apart, linked: pick the link. The drawer reads "Apart 2 blocks · spheres overlap" and two cards, AT ONCE and WALKED PATH (chosen, teal ring), with "No path drawn yet." in red and DRAW PATH. Click AT ONCE: it takes the ring, the red mark on the point goes, the line turns teal with a ». Click WALKED PATH: back to red dashes.
+2. Draw a path, then choose AT ONCE: the path count stays in the point's link list after choosing WALKED PATH again ("path n").
+3. Move the second point 20 blocks away (SET TO HERE): the link turns red, the drawer's AT ONCE card is faded: "Only where the spheres overlap: these are 20 blocks apart."
+4. A point with no place linked to a placed point: the line is gold dots, the point's list says "walk there"; the drawer reads "From no place" with AT ONCE, WALK THERE (chosen) and WALKED PATH faded ("Needs a place for … to start from.").
+5. A link to a point with no place: grey dashes, "no place", the drawer has no cards and says it opens at once.
+6. A link between two worlds: violet dots, "teleport", the drawer says the popup offers TAKE ME THERE.
+7. The legend under the canvas fits on one line at GUI scale 2, 3 and 4 (cut with "…" if not); the cards fit the drawer at GUI scale 4 on 1920 × 1080; long point titles are cut, not run over.
+8. PUBLISH with an at-once link and play it as a player (SU-200's checklist).
+
+## 2026-12-13: a key for the tutorial builder (SU-202; D941)
+
+The client only. The key runs `/su tutorial`, which was already there for editors with its own check; nothing on the server changed.
+
+**Tests:** no new GameTest (no server rule changed; `TutorialAdminGameTests` already covers `/su tutorial` refusing a player who may not edit). The full `./gradlew build` with `checkLang` passes.
+
+**Untested in game (needs a client):**
+1. Options › Controls › Key Binds › BSP-Server Utilities: "Open the tutorial builder" is listed with no key. Set it to a free key.
+2. As an editor (op or a staff rank that may edit), in game with no screen open: the key opens the builder, as `/su tutorial` does.
+3. As a player who may not edit: the key shows "Only staff who can edit tutorials can open the builder." above the hotbar; nothing in chat.
+4. With chat, an inventory or the staff screen open, the key does nothing (it is an in-game key).
+5. While drawing a path or an area: the key does nothing; Delete still cancels.
+6. The TUTORIAL tab's hint reads "…/su tutorial opens it too, and so does a key set in Controls." and fits beside OPEN BUILDER (cut with "…" if the screen is narrow).
+
+## 2026-12-13: copying one tutorial point (SU-203; D942, D943, D946, D947, D950; set BU C)
+
+The copy is made in the builder and saved as any other change (a new point with no place is what the save already takes), so no packet changed and the network protocol stays 14. The rule lives in `Tutorial.withCopyOf`, shared by both sides.
+
+**Tests:** GameTests, two new in `TutorialCopyGameTests`:
+- `a_copy_of_one_point_has_no_place_and_no_links`: a fresh id, the same title, icon, popup and radius; no place; below and to the right; GO TO BRANCH dropped, PREVIOUS kept; no links; the original untouched; marked as a second start; a missing point, a taken or negative id refused; 64 points refused, 63 take one more.
+- `the_builder_save_keeps_a_copy`: the builder's save keeps the copy with no place and the original's place.
+
+**Untested in game (needs a client):**
+1. Pick a placed point with GO TO BRANCH buttons: the drawer's foot reads COPY ▾ and DELETE POINT. COPY ▾ opens a menu above it: "This point only · no place, no links". A click elsewhere closes it; COPY ▾ again closes it.
+2. THIS POINT ONLY: a copy lands below and to the right, picked; "NO PLACE" over it; a red dot (a second start); the foot line in gold: "1 point copied: link it in, then SET TO HERE gives it a place." Its drawer: Place none, the same radius, the same popup (EDIT POPUP), no GO TO BRANCH buttons.
+3. Link a point into the copy, SET TO HERE on it, PUBLISH: a player meets it as any other point.
+4. In a tutorial of 64 points: THIS POINT ONLY shows "No more points fit (64 a tutorial)." in red; nothing is added.
+5. The menu draws over the drawer's links and the icon in its corner, and its line fits the drawer at GUI scale 4.
+
+## 2026-12-13: picking several tutorial points and copying them (SU-204; D944 to D947, D950; set BU C)
+
+The builder's COPY request (`TutorialEditPacket` action COPY: the ids, or a point for FROM HERE TO THE END) is the one network change of this work: **protocol 15**, so the modpack and every server update together. The copy is made on the server (`Tutorial.withGroupCopy`, `fromHere`; `TutorialAdmin.copy`), which alone sets places and paths, and the admin's builder is sent which points are the copies, or why nothing was copied, in its next view.
+
+**Tests:** GameTests, two new in `TutorialCopyGameTests`:
+- `a_group_copy_keeps_places_paths_and_the_links_between_its_points`: fresh ids in the draft's order; places, paths and AT ONCE kept; links into or out of the group not copied; GO TO BRANCH to a copied point renamed, to one outside dropped; landing under the lowest original with the group's shape; originals untouched; FROM HERE TO THE END down every branch (a stop on another server included, a link into the group from outside not); taken ids skipped; 63 points and 2 to copy refused with 1 fitting; 128 links refused.
+- `the_copy_action_copies_on_the_server_for_editors`: a player who may not edit changes nothing; COPY with "2, 3,x,99" copies 2 and 3 with ids above the published copy's highest though the draft lost those points; the admin's view says which are the copies; the published copy is untouched; the Action Log line; FROM HERE TO THE END from the Land Office; a full tutorial refuses with "points" and 0 fitting.
+
+**Untested in game (needs a client and a server on this build):**
+1. Shift-click three points: a violet dashed frame with "3 POINTS · DRAG TO MOVE" round them; the drawer shows the three titles, "Copied with them 2 links" with each link's state, "Not copied 2 links", the line about places, COPY 3 POINTS and CLEAR. Shift-click one of them again: two left; again: one, its own drawer.
+2. Shift-drag a box on empty canvas round some points: a violet box while dragging; the points inside are picked when let go. A box round nothing picks nothing.
+3. Drag a picked point, the frame or its tab: the whole group moves; a plain click on another point or on empty canvas ends the pick; TUTORIAL SETTINGS or a link's handle too.
+4. COPY 3 POINTS: "Copying…", then the copies under the originals in their own frame, picked, "3 points copied: link one into the first copy to use them."; their places, their paths (gold) and AT ONCE (teal) kept; the first copy's red dot until linked in. Link a branch into it, PUBLISH, and play both branches: the repeated section shows its gold line in each.
+5. COPY ▾ on a point: three entries; the mouse on FROM HERE TO THE END lights the point and every point after it; a press copies them all, picked. THE PICKED POINTS is faded in a point's drawer.
+6. In a tutorial near 64 points: COPY n POINTS shows "Only n more points fit (64 a tutorial): nothing copied." in red.
+7. Unsaved changes (a point just dragged), then COPY at once: the change is kept and the copies come back with it.
+8. Two admins with the builder open: one copies; the other's builder shows the copies without picking them or a line.
+9. A 0.30.0 client on this server (or the other way round) is refused at login: protocol 15.
+10. The Action Log's "Tutorials" kind shows "copied 3 points in the tutorial …".
+
+## 2026-12-13: the audit of the tutorial changes and the release of 0.31.0 (SU-205)
+
+Two fresh read-only reviews, one of the server's rules (model, runner, the COPY action, the packet, the tests) and one of the builder screen, each given the code and the owner's decisions, not the builder's conclusions. Every finding was checked against the code before fixing. Nine found; eight real, one not.
+
+**Fixed:**
+1. No test reached the guard that keeps AT ONCE from opening a point on another server or in another world: `go()` returns before `step()` for such a point, so a login, `/tutorial resume` or a check could have opened it unnoticed. Tests added: a login again on the wrong server and `/tutorial resume` leave it closed; a new test `at_once_waits_for_the_points_world_then_opens_on_entering_it` (the nether point stays closed in the overworld after a press, a resume and a check, and opens at once on entering the nether). Checked by removing the guard for one run: both tests fail, then the guard was put back.
+2. A group copy's ids could wrap round past the top of the id range (an id near 2,147,483,647 in a draft or the published copy), reusing a published id or dropping copies while still saying they were made. Ids are worked out in longs; a copy that would wrap is refused. Tested.
+3. Changes made while a copy's answer was on its way (a drag, a title) were lost under it. For up to 5 seconds after COPY, a change waits and "Copying…" shows.
+4. + POINT left a picked group in place, so its title box sat over the group's drawer and Delete could remove the unseen new point. + POINT ends the group.
+5. A Shift-drag box picked points panned out of sight (under the drawer or the strip). Only points on the canvas are picked.
+6. A click on empty canvas above the frame, right of its tab, started a group drag. Only the frame and the tab itself do.
+7. A press on a text box did not close COPY ▾'s menu. Any press closes it.
+8. A copy's answer outlived a closed builder and a logout and could be taken by the next builder. It is dropped at logout and when a builder opens.
+Also: the canvas's hint line is shortened so it is not cut at GUI scale 4 on 1920 × 1080.
+
+**Not a defect:** a race between a view arriving and the builder reading it. Every tutorial packet is handled on the client's main thread (`consumerMainThread`), the one the builder draws on.
+
+**After the fixes:** GameTests **410/410**; the full `./gradlew build` with `checkLang` passes; the jar `build/libs/bsp-server-utilities-0.31.0.jar` (in this worktree's own `build/`; the released 0.30.0 jar in the main checkout is untouched). Protocol 15.
+
+**Untested in a client and on the network: all of it.** The checklists above (SU-200 to SU-204) are the in-game checks; a modpack on 0.31.0 and every server on 0.31.0 are needed (protocol 15).
+

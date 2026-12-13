@@ -17,6 +17,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -35,6 +36,10 @@ public record Tutorial(String id, String name, Start start, Audience audience, A
     public static final int MAX_SERVER = 64, MAX_DIMENSION = 128, MAX_AREA_SIDE = 256, CANVAS = 10_000;
     public static final int MIN_RADIUS = 1, MAX_RADIUS = 8, DEFAULT_RADIUS = 2;
     public static final String DEFAULT_ICON = "minecraft:compass";
+    /** How far a copy of one point lands below and to the right of the original on the canvas (D946). */
+    public static final int COPY_STEP = 30;
+    /** The gap on the canvas between the lowest of a group's originals and its copies' highest (D946). */
+    public static final int GROUP_GAP = 60;
 
     /** How a tutorial starts. */
     public enum Start { FIRST_JOIN, AREA, COMMAND }
@@ -99,15 +104,49 @@ public record Tutorial(String id, String name, Start start, Audience audience, A
         }
     }
 
-    /** A link from one point to the next, with the path an admin walked between them (block positions, D731), or none. */
-    public record Link(int from, int to, List<BlockPos> path) {
+    /**
+     * A link from one point to the next, with the path an admin walked between them (block positions, D731), or none,
+     * and whether the next popup opens as soon as the one before closes, wherever the player stands (D937 to D940; only
+     * where {@link #atOnceAllowed} says so). A path drawn before AT ONCE was chosen is kept for when it is chosen back.
+     */
+    public record Link(int from, int to, List<BlockPos> path, boolean atOnce) {
         public Link {
             path = List.copyOf(path);
         }
 
-        public Link withPath(List<BlockPos> p) {
-            return new Link(from, to, p);
+        public Link(int from, int to, List<BlockPos> path) {
+            this(from, to, path, false);
         }
+
+        public Link withPath(List<BlockPos> p) {
+            return new Link(from, to, p, atOnce);
+        }
+
+        public Link withAtOnce(boolean a) {
+            return new Link(from, to, path, a);
+        }
+    }
+
+    /**
+     * Whether a link from {@code a} to {@code b} may open b's popup as soon as a's closes (D938): b has a place, and
+     * either a has none or both are in the same world on the same server with trigger spheres that overlap. A next
+     * point with no place always opens at once, so there is nothing to choose.
+     */
+    public static boolean atOnceAllowed(Point a, Point b) {
+        if (!b.place().isSet()) {
+            return false;
+        }
+        return !a.place().isSet() || overlap(a.place(), b.place());
+    }
+
+    /** Two places in the same world whose blocks are no further apart than their two radii added. */
+    public static boolean overlap(Place a, Place b) {
+        if (!a.sameWorld(b)) {
+            return false;
+        }
+        long dx = (long) a.x() - b.x(), dy = (long) a.y() - b.y(), dz = (long) a.z() - b.z();
+        long r = (long) a.radius() + b.radius();
+        return dx * dx + dy * dy + dz * dz <= r * r;
     }
 
     /** Something the builder marks in red (D734): what, and the point or link it is about (-1 when none). */
@@ -127,7 +166,7 @@ public record Tutorial(String id, String name, Start start, Audience audience, A
         WALKING_AT_FORK,
         /** A freezing popup with no button that moves the player on or ends the tutorial. */
         STUCK,
-        /** A link between two points in the same world with no path drawn. */
+        /** A link between two points in the same world with no path drawn and not opening at once. */
         NO_PATH,
         /** A tutorial that starts by an area has none. */
         NO_AREA
@@ -218,6 +257,117 @@ public record Tutorial(String id, String name, Start start, Audience audience, A
         return out;
     }
 
+    /**
+     * A copy of one point (D942, D943): a fresh id, the same title, icon, popup and radius, no place and no links (so
+     * its GO TO BRANCH buttons drop out while sanitising), {@value #COPY_STEP} below and to the right of the original on
+     * the canvas. Empty when the point is missing, the id is taken or negative, or the tutorial holds
+     * {@value #MAX_POINTS} points already (D947).
+     */
+    public Optional<Tutorial> withCopyOf(int pointId, int newId) {
+        Point p = point(pointId);
+        if (p == null || newId < 0 || point(newId) != null || points.size() >= MAX_POINTS) {
+            return Optional.empty();
+        }
+        List<Point> ps = new ArrayList<>(points);
+        ps.add(new Point(newId, p.title(), p.icon(), p.cx() + COPY_STEP, p.cy() + COPY_STEP,
+                new Place("", "", 0, 0, 0, p.place().radius()), p.popup()));
+        return Optional.of(withPoints(ps).sanitised());
+    }
+
+    /**
+     * What a group copy did: the tutorial with the copies (null when refused), each copied point's id to its copy's in
+     * the draft's order, and for a refusal (D947) whether it was the points or the links, with how many more points fit.
+     */
+    public record GroupCopy(@Nullable Tutorial tutorial, Map<Integer, Integer> ids, boolean tooManyPoints, boolean tooManyLinks, int pointsFit) {
+    }
+
+    /** The point and every point after it, down every branch (COPY FROM HERE TO THE END, D944); empty when it is missing. */
+    public Set<Integer> fromHere(int pointId) {
+        Set<Integer> out = new java.util.LinkedHashSet<>();
+        if (point(pointId) == null) {
+            return out;
+        }
+        Deque<Integer> todo = new ArrayDeque<>(List.of(pointId));
+        while (!todo.isEmpty()) {
+            int at = todo.pop();
+            if (out.add(at)) {
+                todo.addAll(children(at));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * A copy of several points with what joins them (D945, D946): each picked point copied with a fresh id from
+     * {@code firstNewId} up, its title, icon, popup, radius and its place (so paths stay true); every link between two
+     * picked points copied with its path and AT ONCE; a GO TO BRANCH naming a picked point named its copy instead, one
+     * naming a point outside dropped while sanitising; links into or out of the group not copied. The copies land under
+     * the lowest original, {@value #GROUP_GAP} below. Refused whole (D947) when the points or the links would pass
+     * {@value #MAX_POINTS} or {@value #MAX_LINKS}; ids not in the tutorial are left out.
+     */
+    public GroupCopy withGroupCopy(java.util.Collection<Integer> pick, int firstNewId) {
+        List<Point> picked = new ArrayList<>();
+        for (Point p : points) {
+            if (pick.contains(p.id())) {
+                picked.add(p);
+            }
+        }
+        int fit = Math.max(0, MAX_POINTS - points.size());
+        if (picked.isEmpty()) {
+            return new GroupCopy(null, Map.of(), false, false, fit);
+        }
+        if (picked.size() > fit) {
+            return new GroupCopy(null, Map.of(), true, false, fit);
+        }
+        if (firstNewId < 0) {
+            return new GroupCopy(null, Map.of(), false, false, fit); // no fresh id above the ones already used (audit of SU-204)
+        }
+        List<Link> inner = new ArrayList<>();
+        Set<Integer> ids = new HashSet<>();
+        picked.forEach(p -> ids.add(p.id()));
+        for (Link l : links) {
+            if (ids.contains(l.from()) && ids.contains(l.to())) {
+                inner.add(l);
+            }
+        }
+        if (links.size() + inner.size() > MAX_LINKS) {
+            return new GroupCopy(null, Map.of(), false, true, fit);
+        }
+        Map<Integer, Integer> map = new java.util.LinkedHashMap<>();
+        long next = firstNewId;
+        for (Point p : picked) {
+            while (next <= Integer.MAX_VALUE && point((int) next) != null) {
+                next++;
+            }
+            if (next > Integer.MAX_VALUE) {
+                return new GroupCopy(null, Map.of(), false, false, fit); // ids would wrap round (audit of SU-204)
+            }
+            map.put(p.id(), (int) next++);
+        }
+        int top = Integer.MAX_VALUE, bottom = Integer.MIN_VALUE;
+        for (Point p : picked) {
+            top = Math.min(top, p.cy());
+            bottom = Math.max(bottom, p.cy());
+        }
+        int dy = bottom - top + GROUP_GAP;
+        List<Point> ps = new ArrayList<>(points);
+        for (Point p : picked) {
+            TutorialPopup pop = p.popup();
+            List<TutorialPopup.Button> bs = new ArrayList<>();
+            for (TutorialPopup.Button b : pop.buttons()) {
+                bs.add(b.job() == TutorialPopup.Job.BRANCH && map.containsKey(b.target())
+                        ? new TutorialPopup.Button(b.label(), b.colour(), b.job(), map.get(b.target()), b.url()) : b);
+            }
+            ps.add(new Point(map.get(p.id()), p.title(), p.icon(), p.cx(), p.cy() + dy, p.place(),
+                    new TutorialPopup(pop.size(), pop.freezes(), pop.seconds(), pop.background(), pop.place(), pop.boxes(), bs)));
+        }
+        List<Link> ls = new ArrayList<>(links);
+        for (Link l : inner) {
+            ls.add(new Link(map.get(l.from()), map.get(l.to()), l.path(), l.atOnce()));
+        }
+        return new GroupCopy(withPoints(ps).withLinks(ls).sanitised(), map, false, false, fit);
+    }
+
     /** A point id not used yet. */
     public int nextPointId() {
         int max = -1;
@@ -231,7 +381,8 @@ public record Tutorial(String id, String name, Start start, Audience audience, A
      * Within the limits: texts cleaned and cut; points with a duplicate or negative id dropped, at most
      * {@value #MAX_POINTS}, kept on the canvas; links to a missing point, to itself, repeated, or closing a loop dropped,
      * at most {@value #MAX_LINKS}; a path kept only when both points are placed in the same world, repeats in a row
-     * dropped, at most {@value #MAX_PATH} positions; each popup sanitised for its point's children. A deleted copy keeps
+     * dropped, at most {@value #MAX_PATH} positions; AT ONCE kept only where {@link #atOnceAllowed} (so a point moved away
+     * drops it, D940); each popup sanitised for its point's children. A deleted copy keeps
      * only its id, name and revision.
      */
     public Tutorial sanitised() {
@@ -277,7 +428,7 @@ public record Tutorial(String id, String name, Start start, Audience audience, A
                     }
                 }
             }
-            ls.add(new Link(l.from(), l.to(), path));
+            ls.add(new Link(l.from(), l.to(), path, l.atOnce() && atOnceAllowed(byId.get(l.from()), byId.get(l.to()))));
         }
         List<Point> withPopups = new ArrayList<>();
         for (Point p : ps) {
@@ -345,7 +496,7 @@ public record Tutorial(String id, String name, Start start, Audience audience, A
         }
         for (Link l : links) {
             Point a = point(l.from()), b = point(l.to());
-            if (a != null && b != null && a.place().sameWorld(b.place()) && l.path().isEmpty()) {
+            if (a != null && b != null && a.place().sameWorld(b.place()) && l.path().isEmpty() && !l.atOnce()) {
                 out.add(new Issue(Problem.NO_PATH, -1, l.from(), l.to()));
             }
         }
@@ -463,6 +614,9 @@ public record Tutorial(String id, String name, Start start, Audience audience, A
             ListTag path = new ListTag();
             l.path().forEach(b -> path.add(LongTag.valueOf(b.asLong())));
             lt.put("path", path);
+            if (l.atOnce()) {
+                lt.putBoolean("atOnce", true);
+            }
             ll.add(lt);
         }
         t.put("links", ll);
@@ -500,7 +654,7 @@ public record Tutorial(String id, String name, Start start, Audience audience, A
             for (Tag p : lt.getList("path", Tag.TAG_LONG)) {
                 path.add(BlockPos.of(((LongTag) p).getAsLong()));
             }
-            links.add(new Link(lt.getInt("from"), lt.getInt("to"), path));
+            links.add(new Link(lt.getInt("from"), lt.getInt("to"), path, lt.getBoolean("atOnce")));
         }
         return new Tutorial(t.getString("id"), t.getString("name"), named(Start.class, t.getString("start"), Start.COMMAND),
                 named(Audience.class, t.getString("audience"), Audience.NEW_PLAYERS), area, t.getString("offer"), points, links,

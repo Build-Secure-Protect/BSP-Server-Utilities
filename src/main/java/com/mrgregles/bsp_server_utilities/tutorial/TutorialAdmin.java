@@ -131,7 +131,79 @@ public final class TutorialAdmin {
                     admin.sendSystemMessage(Component.translatable("message.bsp_server_utilities.tutorial.test_unpublished"));
                 }
             }
+            case COPY -> copy(admin, p);
         }
+    }
+
+    /** What a copy did, for the admin who asked: put in their next view only, then forgotten. */
+    private static final Map<UUID, CompoundTag> COPIED = new HashMap<>();
+
+    /**
+     * COPY n POINTS and COPY FROM HERE TO THE END (D944 to D947): the points copied on the server, which alone may set
+     * places and paths. The new ids go above the published copy's highest, so a removed stop's id is never reused. The
+     * admin's builder is told which points are the copies (it picks them) or why nothing was copied.
+     */
+    static void copy(ServerPlayer admin, TutorialEditPacket p) {
+        MinecraftServer server = admin.server;
+        Optional<Tutorial> draft = TutorialService.get(server, TutorialStage.DRAFT, p.tutorial());
+        if (draft.isEmpty()) {
+            return;
+        }
+        Set<Integer> pick = p.b() == 1 ? draft.get().fromHere(p.a()) : ids(p.text());
+        int pubMax = -1;
+        for (Tutorial.Point pt : TutorialService.get(server, TutorialStage.PUBLISHED, p.tutorial()).map(Tutorial::points).orElse(List.of())) {
+            pubMax = Math.max(pubMax, pt.id());
+        }
+        long above = (long) pubMax + 1;
+        Tutorial.GroupCopy[] done = new Tutorial.GroupCopy[1];
+        TutorialService.Result r = TutorialService.editDraft(server, admin, admin.getGameProfile().getName(), p.tutorial(), t -> {
+            long top = -1;
+            for (Tutorial.Point pt : t.points()) {
+                top = Math.max(top, pt.id());
+            }
+            long first = Math.max(top + 1, above); // in longs: an id at the top of the range refuses rather than wraps (audit of SU-204)
+            done[0] = t.withGroupCopy(pick, first > Integer.MAX_VALUE ? -1 : (int) first);
+            return done[0].tutorial() == null ? t : done[0].tutorial();
+        });
+        CompoundTag note = new CompoundTag();
+        Tutorial.GroupCopy c = done[0];
+        if (r.outcome() == TutorialService.Outcome.TOO_BIG) {
+            admin.sendSystemMessage(Component.translatable("message.bsp_server_utilities.tutorial.too_big"));
+            note.putString("refused", "size");
+        } else if (c == null || c.tutorial() == null || !r.saved()) {
+            note.putString("refused", c != null && c.tooManyLinks() ? "links" : c != null && c.tooManyPoints() ? "points" : "none");
+            note.putInt("fit", c == null ? 0 : c.pointsFit());
+        } else {
+            note.putIntArray("ids", c.ids().values().stream().mapToInt(Integer::intValue).toArray());
+            SetupService.touched(server, Feature.TUTORIAL);
+            log(admin, "copied " + c.ids().size() + (c.ids().size() == 1 ? " point" : " points") + " in the tutorial " + r.tutorial().name());
+        }
+        VIEWING.put(admin.getUUID(), p.tutorial());
+        // the other builders first, this admin's last and with the note, so no later view of this change lacks it
+        for (UUID other : new ArrayList<>(VIEWING.keySet())) {
+            ServerPlayer o = other.equals(admin.getUUID()) ? null : server.getPlayerList().getPlayer(other);
+            if (o != null) {
+                send(o);
+            }
+        }
+        COPIED.put(admin.getUUID(), note);
+        send(admin);
+    }
+
+    /** Point ids from comma-separated text; anything else is left out (at most {@value Tutorial#MAX_POINTS}). */
+    static Set<Integer> ids(String text) {
+        Set<Integer> out = new java.util.LinkedHashSet<>();
+        for (String part : text.split(",")) {
+            if (out.size() >= Tutorial.MAX_POINTS) {
+                break;
+            }
+            try {
+                out.add(Integer.parseInt(part.strip()));
+            } catch (NumberFormatException ignored) {
+                // not an id
+            }
+        }
+        return out;
     }
 
     /** A part of a saved draft; the whole draft is merged and saved once every part is in. */
@@ -229,6 +301,10 @@ public final class TutorialAdmin {
     public static void send(ServerPlayer admin) {
         MinecraftServer server = admin.server;
         CompoundTag view = view(server, VIEWING.getOrDefault(admin.getUUID(), ""));
+        CompoundTag copied = COPIED.remove(admin.getUUID());
+        if (copied != null) {
+            view.put("copy", copied); // this admin's own copy only, once (SU-204)
+        }
         String id = view.getString("selected");
         Storage s = Storage.active();
         if (s == null || id.isEmpty()) {
@@ -360,6 +436,7 @@ public final class TutorialAdmin {
     public static void onLogout(UUID player) {
         VIEWING.remove(player);
         UPLOADS.remove(player);
+        COPIED.remove(player);
     }
 
     // ------------------------------------------------------------------ tests

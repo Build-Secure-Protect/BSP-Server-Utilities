@@ -46,7 +46,8 @@ import java.util.function.LongSupplier;
  * A start area offers its tutorial each time the player walks in (D738): not after NO THANKS, nor once finished.
  * YES starts it; LATER asks again at the next login (or the next walk-in); NO THANKS says how to start it later.
  *
- * <p><b>The flow.</b> A point with no place shows its popup at once; a point here shows its popup when the player
+ * <p><b>The flow.</b> A point with no place shows its popup at once, and so does a point here reached along a link set
+ * to open at once (D937); a point here shows its popup when the player
  * comes within its radius (D729), the golden path from the point before leading there; a point on another server or in
  * another world is reached through TAKE ME THERE (D730). Buttons (D728): NEXT and CLOSE go to the next point (the first
  * of a fork's), GO TO BRANCH to the one it names, PREVIOUS back one, END TUTORIAL ends it; a popup that keeps the
@@ -422,7 +423,7 @@ public final class TutorialRunner {
             return;
         }
         Tutorial.Place place = point.place();
-        if (!place.isSet() || near(live.player, place)) {
+        if (!place.isSet() || near(live.player, place) || here(live.player, place) && cameAtOnce(t, p)) {
             arrive(live, t, point, p);
             return;
         }
@@ -434,6 +435,24 @@ public final class TutorialRunner {
             live.guided = "";
             sender.accept(live.player, TutorialGuidePacket.CLEAR);
         }
+    }
+
+    /**
+     * Whether the player is heading for their point along a link that opens it as soon as the popup before closes
+     * (D937): the link from the last point behind them. Never across servers or worlds: the caller checks the place is
+     * here, so a point elsewhere keeps TAKE ME THERE and opens when they arrive there.
+     */
+    static boolean cameAtOnce(Tutorial t, TutorialProgress p) {
+        if (p.history().isEmpty()) {
+            return false;
+        }
+        int from = p.history().get(p.history().size() - 1);
+        for (Tutorial.Link l : t.links()) {
+            if (l.from() == from && l.to() == p.point()) {
+                return l.atOnce();
+            }
+        }
+        return false;
     }
 
     private static void arrive(Live live, Tutorial t, Tutorial.Point point, TutorialProgress p) {

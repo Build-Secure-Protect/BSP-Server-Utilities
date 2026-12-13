@@ -32,8 +32,9 @@ import java.util.Set;
  * The tutorial builder (SU-142; owner decisions D719, D720, D728, D734, D737; look AV A of
  * {@code tools/preview/tutorial_refined.html}): tabs for the tutorials (★ the first-join one) and + for a new one; the
  * draft's state, TEST and PUBLISH; a canvas of the points as nodes (dragged to move, right-dragged onto another to link,
- * the canvas dragged to pan and scrolled to zoom) with the links as stepped lines (gold: a walked path; grey dashes: no
- * path, the next popup opens at once; violet dots: another server or world; red dashes: a path still to draw); a drawer
+ * the canvas dragged to pan and scrolled to zoom) with the links as stepped lines (gold: a walked path; teal with »:
+ * opens at once; gold dots: walk there by the sign; grey dashes: the next point has no place; violet dots: another
+ * server or world; red dashes: a path still to draw); a drawer
  * for the picked point (its title, popup, place, radius, links, buttons), the picked link, or the tutorial's settings
  * (name, start, who the first-join one is for, the start area, the offer's text, the counts). A red dot marks what is
  * missing; PUBLISH asks again while any are left. Every change is saved to the draft a second after the last one.
@@ -64,6 +65,21 @@ public class TutorialBuilderScreen extends Screen {
     private long publishSureUntil, deleteSureUntil;
     private String note = "";
     private long noteUntil;
+    /** The line at the foot is a refusal (red), not a confirmation (gold). */
+    private boolean noteBad;
+    /** COPY ▾'s menu is open (D950, set BU C); and whether it was when the mouse went down, so its key toggles it. */
+    private boolean copyMenu, copyMenuWasOpen;
+    /** The picked group (D944, set BU C): Shift-click adds or takes away a point, Shift-drag draws a box; two or more. */
+    private final java.util.LinkedHashSet<Integer> group = new java.util.LinkedHashSet<>();
+    /** A Shift-drag box being drawn from (boxX, boxY); the group being dragged, with where each point started. */
+    private boolean boxing, groupDrag;
+    private double boxX, boxY;
+    private final java.util.Map<Integer, int[]> groupFrom = new java.util.HashMap<>();
+    /** The points COPY ▾'s entry under the mouse would take, lit on the canvas (read the frame after it is found). */
+    private Set<Integer> lit = Set.of();
+    private Set<Integer> litNext = new HashSet<>();
+    /** Until when a COPY's answer is awaited: changes wait, since the answer's view replaces the draft (audit of SU-204). */
+    private long copyPendingUntil;
     @Nullable
     private EditBox titleBox, nameBox;
     @Nullable
@@ -78,6 +94,7 @@ public class TutorialBuilderScreen extends Screen {
         super(Component.literal(Tr.t("tutorial.builder")));
         this.parent = parent;
         this.selected = tutorial;
+        ClientTutorialAdmin.takeCopied(); // an answer to a copy asked from a builder since closed is not this one's (audit of SU-204)
         if (!tutorial.isEmpty()) {
             // back from area mode: the views held now were built before the area was saved, so only one sent after
             // this screen's OPEN is read (a save from an older copy would clear the area), and the settings drawer,
@@ -117,7 +134,10 @@ public class TutorialBuilderScreen extends Screen {
         // a view sent before the last save reached the server is not taken over a newer local draft; it is left unread
         // and read again once the save has settled, so a view arriving just after a save is never lost (audit of SU-146)
         boolean settling = Util.getMillis() - savedAt < 1500;
-        if (!other && settling) {
+        // a view carrying this admin's COPY answer holds the copies and the builder's own changes sent before it, so it
+        // is read at once and over the local draft (SU-204)
+        boolean copy = ClientTutorialAdmin.hasCopied();
+        if (!other && settling && !copy) {
             return;
         }
         seenView = ClientTutorialAdmin.viewVersion();
@@ -128,7 +148,7 @@ public class TutorialBuilderScreen extends Screen {
         server = v.getString("server");
         counts = v.getCompound("counts");
         publishedMax = v.contains("publishedMax") ? v.getInt("publishedMax") : -1;
-        if (!other && dirty) {
+        if (!other && dirty && !copy) {
             // unsaved local changes: keep them, but take what only the server sets (places, paths, the area)
             Tutorial from = v.contains("draft") ? Tutorial.load(v.getCompound("draft")) : null;
             if (draft != null && from != null && from.id().equals(draft.id())) {
@@ -148,6 +168,7 @@ public class TutorialBuilderScreen extends Screen {
         }
         if (other || was == null || draft == null) {
             pickedPoint = linkFrom = linkTo = -1;
+            group.clear();
             settings = draft != null && draft.id().equals(openOnSettings);
             openOnSettings = "";
             widgets();
@@ -157,6 +178,13 @@ public class TutorialBuilderScreen extends Screen {
                 widgets();
             }
             syncFields();
+        }
+        if (copy) {
+            CompoundTag c = ClientTutorialAdmin.takeCopied();
+            if (c != null && !other && draft != null) {
+                dirty = false;
+                tookCopy(c);
+            }
         }
     }
 
@@ -216,6 +244,10 @@ public class TutorialBuilderScreen extends Screen {
     private int publishedMax = -1;
 
     private void changed(Tutorial next) {
+        if (Util.getMillis() < copyPendingUntil) {
+            flash(Tr.t("tutorial.b.copying")); // a change now would be lost under the copy's answer
+            return;
+        }
         draft = next;
         dirty = true;
         dirtyTicks = 0;
@@ -451,6 +483,8 @@ public class TutorialBuilderScreen extends Screen {
         readView();
         renderBackground(g);
         hits.clear();
+        lit = litNext;
+        litNext = new HashSet<>();
         int x = left(), y = top(), w = width - 2 * M, h = height - 2 * M;
         g.fill(x, y, x + w, y + h, Ui.PANEL);
         Ui.frame(g, x, y, w, h, Ui.VIOLET);
@@ -472,7 +506,7 @@ public class TutorialBuilderScreen extends Screen {
         g.fill(x + 1, fy, x + w - 1, y + h - 1, Ui.SLOT);
         // the hint and the legend on two lines of their own, each the panel's width (audit of SU-146)
         String hint = Util.getMillis() < noteUntil ? note : Tr.t("tutorial.b.hint");
-        Ui.text(g, font, Ui.fit(font, hint, w - 12, TINY), x + 6, fy + 2, Util.getMillis() < noteUntil ? Ui.GOLD : 0xFF6B7180, TINY);
+        Ui.text(g, font, Ui.fit(font, hint, w - 12, TINY), x + 6, fy + 2, Util.getMillis() < noteUntil ? (noteBad ? Ui.BAD : Ui.GOLD) : 0xFF6B7180, TINY);
         Ui.text(g, font, Ui.fit(font, Tr.t("tutorial.b.legend"), w - 12, TINY), x + 6, fy + 8, 0xFF6B7180, TINY);
         super.render(g, mx, my, partial);
     }
@@ -584,6 +618,7 @@ public class TutorialBuilderScreen extends Screen {
         key(g, x + w - 6 - kw, cy - 1, set, settings ? Ui.VIOLET : Ui.DIM, mx, my, () -> {
             settings = !settings;
             pickedPoint = linkFrom = linkTo = -1;
+            group.clear();
             widgets();
         });
         String add = Tr.t("tutorial.b.add_point");
@@ -619,21 +654,14 @@ public class TutorialBuilderScreen extends Screen {
                 continue;
             }
             int ax = nodeX(a) + NODE / 2, ay = nodeY(a), bx = nodeX(b) - NODE / 2, by = nodeY(b);
-            int colour;
-            int dash;
-            if (!a.place().isSet() || !b.place().isSet()) {
-                colour = 0xFF6B7180;
-                dash = 3;
-            } else if (!a.place().sameWorld(b.place())) {
-                colour = Ui.VIOLET;
-                dash = 1;
-            } else if (l.path().isEmpty()) {
-                colour = Ui.BAD;
-                dash = 3;
-            } else {
-                colour = Ui.GOLD;
-                dash = 0;
-            }
+            Way way = way(l);
+            int colour = linkColour(l);
+            int dash = switch (way) {
+                case NO_PLACE, NO_PATH -> 3;
+                case TELEPORT -> 1;
+                case WALK -> DOTS;
+                case AT_ONCE, PATH -> 0;
+            };
             boolean picked = l.from() == linkFrom && l.to() == linkTo;
             int mid = bx > ax ? (ax + bx) / 2 : ax + 8;
             hLine(g, ax, mid, ay, colour, dash, picked);
@@ -641,6 +669,12 @@ public class TutorialBuilderScreen extends Screen {
             hLine(g, mid, bx, by, colour, dash, picked);
             int from = l.from(), to = l.to();
             int hy = (ay + by) / 2;
+            if (way == Way.AT_ONCE) {
+                // the » marks of an at-once link (D950, set BT B): on the last straight part when it has room, else at the handle
+                int gx = Math.abs(bx - mid) >= 10 ? (mid + bx) / 2 : mid, gy = Math.abs(bx - mid) >= 10 ? by : hy;
+                g.fill(gx - 3, gy - 3, gx + 4, gy + 3, Ui.SLOT);
+                Ui.text(g, font, "»", gx - 2, gy - 2, Ui.TEAL, SMALL);
+            }
             if (mid < x0 || mid >= x0 + w || hy < y0 || hy >= y0 + h) {
                 continue; // a link's handle off the canvas takes no clicks (audit of SU-146)
             }
@@ -649,6 +683,7 @@ public class TutorialBuilderScreen extends Screen {
                 linkTo = to;
                 pickedPoint = -1;
                 settings = false;
+                group.clear();
                 widgets();
             }));
         }
@@ -656,6 +691,19 @@ public class TutorialBuilderScreen extends Screen {
             Tutorial.Point a = draft.point(linkingFrom);
             hLine(g, nodeX(a), mx, nodeY(a), Ui.VIOLET, 2, false);
             vLine(g, mx, nodeY(a), my, Ui.VIOLET, 2, false);
+        }
+        // the picked group's frame and tab (D950, set BU C), under the nodes
+        int[] fr = groupFrame();
+        if (fr != null) {
+            g.fill(fr[0], fr[1], fr[2], fr[3], 0x0DB58CFF);
+            hLine(g, fr[0], fr[2], fr[1], Ui.VIOLET, 2, false);
+            hLine(g, fr[0], fr[2], fr[3] - 1, Ui.VIOLET, 2, false);
+            vLine(g, fr[0], fr[1], fr[3], Ui.VIOLET, 2, false);
+            vLine(g, fr[2] - 1, fr[1], fr[3], Ui.VIOLET, 2, false);
+            String tab = Tr.t("tutorial.b.group_tab", group.size()).toUpperCase(Locale.ROOT);
+            int tw = Ui.widthBold(font, tab, TINY) + 8;
+            g.fill(fr[0], fr[1] - 9, fr[0] + tw, fr[1], Ui.VIOLET);
+            Ui.text(g, font, Component.literal(tab).withStyle(ChatFormatting.BOLD), fr[0] + 4, fr[1] - 7, Ui.INK, TINY);
         }
         // the nodes
         Set<Integer> marked = new HashSet<>();
@@ -670,19 +718,36 @@ public class TutorialBuilderScreen extends Screen {
         List<Integer> starts = draft.starts();
         for (Tutorial.Point p : draft.points()) {
             int nx = nodeX(p) - NODE / 2, ny = nodeY(p) - NODE / 2;
-            boolean fork = draft.children(p.id()).size() > 1, sel = p.id() == pickedPoint;
-            g.fill(nx, ny, nx + NODE, ny + NODE, Ui.PANEL);
-            int edge = sel ? Ui.VIOLET : fork ? Ui.GOLD : starts.contains(p.id()) ? Ui.TEAL : 0xFF3A4150;
+            boolean fork = draft.children(p.id()).size() > 1, inGroup = group.size() >= 2 && group.contains(p.id());
+            boolean sel = p.id() == pickedPoint || inGroup, glow = lit.contains(p.id());
+            g.fill(nx, ny, nx + NODE, ny + NODE, inGroup ? 0xFF1A1530 : glow ? 0xFF241D3A : Ui.PANEL);
+            int edge = sel || glow ? Ui.VIOLET : fork ? Ui.GOLD : starts.contains(p.id()) ? Ui.TEAL : 0xFF3A4150;
             Ui.frame(g, nx, ny, NODE, NODE, edge);
             if (sel) {
                 Ui.frame(g, nx - 2, ny - 2, NODE + 4, NODE + 4, 0x59B58CFF);
             }
             g.renderItem(icon(p.icon()), nx + 2, ny + 2);
+            if (!p.place().isSet()) {
+                String np = Tr.t("tutorial.b.no_place_word").toUpperCase(Locale.ROOT);
+                Ui.text(g, font, np, nx + NODE / 2 - Ui.width(font, np, TINY) / 2, ny - 7, 0xFF6B7180, TINY);
+            }
             String t = Ui.fit(font, p.title(), 70, TINY);
             Ui.text(g, font, t, nx + NODE / 2 - Ui.width(font, t, TINY) / 2, ny + NODE + 2, sel ? Ui.VIOLET : Ui.MUTED, TINY);
             if (marked.contains(p.id())) {
                 g.fill(nx + NODE - 3, ny - 2, nx + NODE + 2, ny + 3, Ui.BAD);
             }
+        }
+        if (boxing) {
+            // the Shift-drag box (D944)
+            int bx0 = (int) Math.min(boxX, mx), by0 = (int) Math.min(boxY, my), bx1 = (int) Math.max(boxX, mx), by1 = (int) Math.max(boxY, my);
+            g.pose().pushPose();
+            g.pose().translate(0, 0, 200);
+            g.fill(bx0, by0, bx1, by1, 0x14B58CFF);
+            hLine(g, bx0, bx1, by0, Ui.VIOLET, 2, false);
+            hLine(g, bx0, bx1, by1 - 1, Ui.VIOLET, 2, false);
+            vLine(g, bx0, by0, by1, Ui.VIOLET, 2, false);
+            vLine(g, bx1 - 1, by0, by1, Ui.VIOLET, 2, false);
+            g.pose().popPose();
         }
         g.disableScissor();
         // zoom keys, drawn over the node icons (items draw at depth 150; audit of SU-146)
@@ -696,15 +761,42 @@ public class TutorialBuilderScreen extends Screen {
         g.pose().popPose();
     }
 
+    /** The group's frame on screen (left, top, right, bottom) around its nodes and their titles, or null with no group. */
+    @Nullable
+    private int[] groupFrame() {
+        if (group.size() < 2) {
+            return null;
+        }
+        int x0 = Integer.MAX_VALUE, y0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE, y1 = Integer.MIN_VALUE;
+        for (int id : group) {
+            Tutorial.Point p = draft.point(id);
+            if (p == null) {
+                continue;
+            }
+            x0 = Math.min(x0, nodeX(p) - NODE / 2 - 8);
+            y0 = Math.min(y0, nodeY(p) - NODE / 2 - 9);
+            x1 = Math.max(x1, nodeX(p) + NODE / 2 + 8);
+            y1 = Math.max(y1, nodeY(p) + NODE / 2 + 11);
+        }
+        return x0 == Integer.MAX_VALUE ? null : new int[]{x0, y0, x1, y1};
+    }
+
     private static ItemStack icon(String id) {
         var item = BuiltInRegistries.ITEM.get(ResourceLocation.tryParse(id));
         return new ItemStack(item == Items.AIR ? Items.COMPASS : item);
     }
 
+    /** A dash value that draws dots, one pixel in three (a link players walk to by the sign, D939). */
+    private static final int DOTS = -1;
+
+    private static boolean drawn(int i, int dash) {
+        return dash == 0 || (dash == DOTS ? Math.floorMod(i, 3) == 0 : (i / (dash + 1)) % 2 == 0);
+    }
+
     private void hLine(GuiGraphics g, int x1, int x2, int y, int c, int dash, boolean thick) {
         int a = Math.min(x1, x2), b = Math.max(x1, x2), t = thick ? 2 : 1;
         for (int x = a; x < b; x++) {
-            if (dash == 0 || (x / (dash + 1)) % 2 == 0) {
+            if (drawn(x, dash)) {
                 g.fill(x, y, x + 1, y + t, c);
             }
         }
@@ -713,7 +805,7 @@ public class TutorialBuilderScreen extends Screen {
     private void vLine(GuiGraphics g, int x, int y1, int y2, int c, int dash, boolean thick) {
         int a = Math.min(y1, y2), b = Math.max(y1, y2), t = thick ? 2 : 1;
         for (int y = a; y < b; y++) {
-            if (dash == 0 || (y / (dash + 1)) % 2 == 0) {
+            if (drawn(y, dash)) {
                 g.fill(x, y, x + t, y + 1, c);
             }
         }
@@ -757,6 +849,11 @@ public class TutorialBuilderScreen extends Screen {
         }
         if (linkFrom >= 0) {
             linkDrawer(g, dx, y, dw, mx, my);
+            return;
+        }
+        group.removeIf(id -> draft.point(id) == null);
+        if (group.size() >= 2) {
+            groupDrawer(g, dx, y, dw, mx, my);
             return;
         }
         Tutorial.Point p = pickedPoint < 0 ? null : draft.point(pickedPoint);
@@ -857,35 +954,286 @@ public class TutorialBuilderScreen extends Screen {
         }
         boolean sure = Util.getMillis() < deleteSureUntil;
         String del = Tr.t(sure ? "rules.sure" : "tutorial.b.delete_point");
-        key(g, dx + dw - keyW(del), y + canvasH() - 18, del, sure ? Ui.BAD : Ui.DIM, mx, my, () -> {
+        int ky = y + canvasH() - 18;
+        key(g, dx + dw - keyW(del), ky, del, sure ? Ui.BAD : Ui.DIM, mx, my, () -> {
             if (Util.getMillis() < deleteSureUntil) {
                 deletePoint(p.id());
             } else {
                 deleteSureUntil = Util.getMillis() + SURE_MS;
             }
         });
+        String copy = Tr.t("tutorial.b.copy") + " ▾";
+        key(g, dx, ky, copy, copyMenu ? Ui.VIOLET : Ui.DIM, mx, my, () -> copyMenu = !copyMenuWasOpen);
+        if (copyMenu) {
+            copyMenu(g, dx, ky, dw, p, mx, my);
+        }
+    }
+
+    /**
+     * The picked group's drawer (D944, D945, set BU C): how many, their titles, the links copied with them and the ones
+     * that are not, the line about places, COPY n POINTS and CLEAR.
+     */
+    private void groupDrawer(GuiGraphics g, int dx, int y, int dw, int mx, int my) {
+        Ui.text(g, font, Component.literal(Tr.t("tutorial.b.group_n", group.size()).toUpperCase(Locale.ROOT)).withStyle(ChatFormatting.BOLD), dx, y + 6, Ui.VIOLET, SMALL);
+        int cy = y + 19, shown = 0;
+        for (int id : group) {
+            Tutorial.Point p = draft.point(id);
+            if (p == null) {
+                continue;
+            }
+            if (shown == 5 && group.size() > 6) {
+                Ui.text(g, font, Tr.t("tutorial.b.group_more", group.size() - 5), dx, cy, Ui.MUTED, TINY);
+                cy += 8;
+                break;
+            }
+            Ui.text(g, font, Ui.fit(font, p.title(), dw, TINY), dx, cy, Ui.TEXT, TINY);
+            cy += 8;
+            shown++;
+        }
+        List<Tutorial.Link> inner = new ArrayList<>(), edge = new ArrayList<>();
+        for (Tutorial.Link l : draft.links()) {
+            boolean a = group.contains(l.from()), b = group.contains(l.to());
+            if (a && b) {
+                inner.add(l);
+            } else if (a || b) {
+                edge.add(l);
+            }
+        }
+        cy = row(g, dx, cy + 4, dw, Tr.t("tutorial.b.group_kept"), Tr.t("tutorial.b.group_links", inner.size()));
+        for (int i = 0; i < inner.size() && i < 3; i++) {
+            Tutorial.Link l = inner.get(i);
+            String state = linkState(l);
+            String line = draft.point(l.from()).title() + " → " + draft.point(l.to()).title();
+            Ui.text(g, font, Ui.fit(font, line, dw - 46, TINY), dx, cy, Ui.MUTED, TINY);
+            Ui.text(g, font, Ui.fit(font, state, 44, TINY), dx + dw - Math.min(44, Ui.width(font, state, TINY)), cy, linkColour(l), TINY);
+            cy += 8;
+        }
+        if (inner.size() > 3) {
+            Ui.text(g, font, Tr.t("tutorial.b.group_more", inner.size() - 3), dx, cy, Ui.MUTED, TINY);
+            cy += 8;
+        }
+        cy = row(g, dx, cy + 2, dw, Tr.t("tutorial.b.group_not"), Tr.t("tutorial.b.group_links", edge.size()));
+        cy = help(g, dx, cy + 2, dw, Tr.t("tutorial.b.group_places"));
+        int ky = y + canvasH() - 18;
+        String copy = Tr.t("tutorial.b.copy_n", group.size());
+        int kw = key(g, dx, ky, copy, Ui.VIOLET, mx, my, () -> copyGroup(new ArrayList<>(group), -1));
+        key(g, dx + kw + 3, ky, Tr.t("tutorial.b.clear"), Ui.DIM, mx, my, this::clearGroup);
+    }
+
+    private void clearGroup() {
+        group.clear();
+        groupDrag = false;
+        boxing = false;
+    }
+
+    /** Takes a set of picked points as the group; one point is simply picked, none clears. */
+    private void pickGroup(java.util.Collection<Integer> ids) {
+        group.clear();
+        group.addAll(ids);
+        settings = false;
+        linkFrom = linkTo = -1;
+        deleteSureUntil = 0;
+        if (group.size() == 1) {
+            pickedPoint = group.iterator().next();
+            group.clear();
+        } else {
+            pickedPoint = -1;
+        }
+        widgets();
+    }
+
+    /**
+     * COPY n POINTS (with ids) or FROM HERE TO THE END (from a point): made on the server, which alone sets places and
+     * paths; the builder's changes are sent first, and the answer picks the copies (or says why nothing was copied).
+     */
+    private void copyGroup(List<Integer> ids, int fromPoint) {
+        copyMenu = false;
+        flush();
+        StringBuilder b = new StringBuilder();
+        for (int id : ids) {
+            if (b.length() > 0) {
+                b.append(',');
+            }
+            b.append(id);
+        }
+        ServerUtilsNetwork.CHANNEL.sendToServer(new TutorialEditPacket(TutorialEditPacket.Action.COPY, draft.id(), fromPoint, fromPoint >= 0 ? 1 : 0, b.toString()));
+        copyPendingUntil = Util.getMillis() + 5_000;
+        flash(Tr.t("tutorial.b.copying"));
+    }
+
+    /** The server's answer to a COPY, once the view holding the copies is read. */
+    private void tookCopy(CompoundTag c) {
+        copyPendingUntil = 0;
+        int[] ids = c.getIntArray("ids");
+        if (ids.length > 0) {
+            List<Integer> got = new ArrayList<>();
+            for (int id : ids) {
+                if (draft != null && draft.point(id) != null) {
+                    got.add(id);
+                }
+            }
+            pickGroup(got);
+            flash(Tr.t(got.size() == 1 ? "tutorial.b.copied_one_group" : "tutorial.b.copied_n", got.size()));
+            return;
+        }
+        switch (c.getString("refused")) {
+            case "points" -> flashBad(Tr.t("tutorial.b.copy_fit", c.getInt("fit"), Tutorial.MAX_POINTS));
+            case "links" -> flashBad(Tr.t("tutorial.b.copy_links", Tutorial.MAX_LINKS));
+            default -> flashBad(Tr.t("tutorial.b.copy_none"));
+        }
+    }
+
+    /**
+     * COPY ▾'s menu (D950, set BU C), opening upward over the drawer from its key: THIS POINT ONLY makes a copy with no
+     * place and no links (D942); FROM HERE TO THE END copies the point and every point after it, lighting them while
+     * the mouse is on it; THE PICKED POINTS is faded until a group is picked (its own drawer then copies it). Its
+     * entries take clicks before anything under them.
+     */
+    private void copyMenu(GuiGraphics g, int x, int keyY, int w, Tutorial.Point p, int mx, int my) {
+        List<String[]> entries = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        entries.add(new String[]{Tr.t("tutorial.b.copy_one"), Tr.t("tutorial.b.copy_one_note")});
+        int id = p.id();
+        actions.add(() -> copyOne(id));
+        Set<Integer> after = draft.fromHere(id);
+        entries.add(new String[]{Tr.t("tutorial.b.copy_from_here"), Tr.t("tutorial.b.group_n", after.size())});
+        actions.add(() -> copyGroup(List.of(), id));
+        entries.add(new String[]{Tr.t("tutorial.b.copy_picked"), Tr.t("tutorial.b.copy_picked_note")});
+        actions.add(null);
+        int rowH = 10, h = entries.size() * rowH + 4, y = keyY - h - 2;
+        g.pose().pushPose();
+        g.pose().translate(0, 0, 300); // over the icon in the drawer's corner and any item (audit of SU-146)
+        g.fill(x - 1, y - 1, x + w + 1, y + h + 1, 0xFF3A4150);
+        g.fill(x, y, x + w, y + h, 0xFF0E1218);
+        for (int i = 0; i < entries.size(); i++) {
+            int ry = y + 2 + i * rowH;
+            boolean open = actions.get(i) != null;
+            boolean hot = open && mx >= x && mx < x + w && my >= ry && my < ry + rowH;
+            if (hot) {
+                g.fill(x, ry, x + w, ry + rowH, 0xFF1A1530);
+                if (i == 1) {
+                    litNext = after; // the points FROM HERE TO THE END takes, lit on the canvas
+                }
+            }
+            String name = entries.get(i)[0], more = " · " + entries.get(i)[1];
+            int nw = Ui.width(font, name, TINY);
+            Ui.text(g, font, name, x + 4, ry + 2, !open ? 0xFF6B7180 : hot ? Ui.VIOLET : Ui.TEXT, TINY);
+            Ui.text(g, font, Ui.fit(font, more, w - 8 - nw, TINY), x + 4 + nw, ry + 2, !open ? 0xFF4A5060 : Ui.MUTED, TINY);
+            if (open) {
+                hits.add(0, new Ui.Hit(x, ry, w, rowH, actions.get(i)));
+            }
+        }
+        g.pose().popPose();
+    }
+
+    /** THIS POINT ONLY (D942, D943, D946, D947): the copy below and to the right, picked; refused with a line when full. */
+    private void copyOne(int id) {
+        copyMenu = false;
+        int newId = Math.max(draft.nextPointId(), publishedMax + 1); // never an id the published copy used, as + POINT
+        var next = draft.withCopyOf(id, newId);
+        if (next.isEmpty()) {
+            flashBad(Tr.t("tutorial.b.copy_full", Tutorial.MAX_POINTS));
+            return;
+        }
+        changed(next.get());
+        pickedPoint = newId;
+        settings = false;
+        linkFrom = linkTo = -1;
+        deleteSureUntil = 0;
+        widgets();
+        flash(Tr.t("tutorial.b.copied_one"));
+    }
+
+    /**
+     * How players get along a link (D937 to D940): the next point has no place (it opens at once, nothing to choose);
+     * it is on another server or in another world (TAKE ME THERE); the link opens it at once; players walk there by
+     * the sign (from a point with no place); a walked path; or a path still to draw.
+     */
+    private enum Way { NO_PLACE, TELEPORT, AT_ONCE, WALK, PATH, NO_PATH }
+
+    private Way way(Tutorial.Link l) {
+        Tutorial.Point a = draft.point(l.from()), b = draft.point(l.to());
+        if (a == null || b == null || !b.place().isSet()) {
+            return Way.NO_PLACE;
+        }
+        if (l.atOnce()) {
+            return Way.AT_ONCE;
+        }
+        if (!a.place().isSet()) {
+            return Way.WALK;
+        }
+        if (!a.place().sameWorld(b.place())) {
+            return Way.TELEPORT;
+        }
+        return l.path().isEmpty() ? Way.NO_PATH : Way.PATH;
     }
 
     private String linkState(Tutorial.Link l) {
-        Tutorial.Point a = draft.point(l.from()), b = draft.point(l.to());
-        if (a == null || b == null || !a.place().isSet() || !b.place().isSet()) {
-            return Tr.t("tutorial.b.at_once");
-        }
-        if (!a.place().sameWorld(b.place())) {
-            return Tr.t("tutorial.b.teleport");
-        }
-        return l.path().isEmpty() ? Tr.t("tutorial.b.no_path") : Tr.t("tutorial.b.path_n", l.path().size());
+        return switch (way(l)) {
+            case NO_PLACE -> Tr.t("tutorial.b.no_place_word");
+            case TELEPORT -> Tr.t("tutorial.b.teleport");
+            case AT_ONCE -> Tr.t("tutorial.b.at_once");
+            case WALK -> Tr.t("tutorial.b.walk_there");
+            case PATH -> Tr.t("tutorial.b.path_n", l.path().size());
+            case NO_PATH -> Tr.t("tutorial.b.no_path");
+        };
     }
 
     private int linkColour(Tutorial.Link l) {
-        Tutorial.Point a = draft.point(l.from()), b = draft.point(l.to());
-        if (a == null || b == null || !a.place().isSet() || !b.place().isSet()) {
-            return Ui.MUTED;
+        return switch (way(l)) {
+            case NO_PLACE -> 0xFF6B7180;
+            case TELEPORT -> Ui.VIOLET;
+            case AT_ONCE -> Ui.TEAL;
+            case WALK, PATH -> Ui.GOLD;
+            case NO_PATH -> Ui.BAD;
+        };
+    }
+
+    /** The blocks between two places, rounded (they are in one world). */
+    private static long apart(Tutorial.Place a, Tutorial.Place b) {
+        long dx = (long) a.x() - b.x(), dy = (long) a.y() - b.y(), dz = (long) a.z() - b.z();
+        return Math.round(Math.sqrt((double) (dx * dx + dy * dy + dz * dz)));
+    }
+
+    /**
+     * One way along a link as a card (D950, set BT B): a dot, the way's name and what players get. The chosen card has a
+     * teal ring; one that cannot be chosen is faded, with its reason in place of the sentence, and takes no click.
+     * Returns the y under it.
+     */
+    private int wayCard(GuiGraphics g, int x, int y, int w, String name, String text, boolean chosen, boolean open, int mx, int my, Runnable choose) {
+        List<String> lines = Ui.wrap(font, text, w - 14, TINY);
+        int h = 13 + 7 * lines.size();
+        boolean hot = open && !chosen && mx >= x && mx < x + w && my >= y && my < y + h;
+        if (chosen) {
+            g.fill(x, y, x + w, y + h, 0x1219D3B0);
         }
-        if (!a.place().sameWorld(b.place())) {
-            return Ui.VIOLET;
+        Ui.frame(g, x, y, w, h, chosen ? Ui.TEAL : hot ? Ui.VIOLET : Ui.DIM);
+        int dot = chosen ? Ui.TEAL : open ? Ui.MUTED : 0xFF3A4150;
+        Ui.frame(g, x + 4, y + 4, 5, 5, dot);
+        if (chosen) {
+            g.fill(x + 5, y + 5, x + 8, y + 8, Ui.TEAL);
         }
-        return l.path().isEmpty() ? Ui.BAD : Ui.GOLD;
+        int ink = open ? (chosen ? Ui.TEAL : Ui.TEXT) : 0xFF6B7180;
+        String t = Ui.fitBold(font, name.toUpperCase(Locale.ROOT), w - 14, TINY);
+        Ui.text(g, font, Component.literal(t).withStyle(ChatFormatting.BOLD), x + 12, y + 4, ink, TINY);
+        int ty = y + 11;
+        for (String line : lines) {
+            Ui.text(g, font, line, x + 12, ty, open ? Ui.MUTED : 0xFF6B7180, TINY);
+            ty += 7;
+        }
+        if (open && !chosen) {
+            hits.add(new Ui.Hit(x, y, w, h, choose));
+        }
+        return y + h + 3;
+    }
+
+    /** Sets a link's AT ONCE; sanitising keeps it only where it is allowed (D938). */
+    private void setAtOnce(int from, int to, boolean on) {
+        List<Tutorial.Link> ls = new ArrayList<>();
+        for (Tutorial.Link l : draft.links()) {
+            ls.add(l.from() == from && l.to() == to ? l.withAtOnce(on) : l);
+        }
+        changed(draft.withLinks(ls).sanitised());
     }
 
     private void linkDrawer(GuiGraphics g, int dx, int y, int dw, int mx, int my) {
@@ -902,26 +1250,50 @@ public class TutorialBuilderScreen extends Screen {
         }
         Ui.text(g, font, Component.literal(Ui.fitBold(font, a.title() + " → " + b.title(), dw, SMALL)).withStyle(ChatFormatting.BOLD), dx, y + 6, Ui.VIOLET, SMALL);
         int cy = y + 20;
-        Ui.text(g, font, linkState(link), dx, cy, linkColour(link), SMALL);
-        cy += 12;
-        int ty = cy;
-        for (String line : Ui.wrap(font, Tr.t("tutorial.b.link_help"), dw, TINY)) {
-            Ui.text(g, font, line, dx, ty, Ui.MUTED, TINY);
-            ty += 7;
-        }
-        cy = ty + 6;
         int f = linkFrom, t = linkTo;
-        if (a.place().sameWorld(b.place())) {
+        Tutorial.Place pa = a.place(), pb = b.place();
+        boolean sameWorld = pa.sameWorld(pb);
+        if (!pb.isSet()) {
+            cy = row(g, dx, cy, dw, Tr.t("tutorial.b.to"), Tr.t("tutorial.b.no_place_word")) + 3;
+            cy = help(g, dx, cy, dw, Tr.t("tutorial.b.to_no_place", b.title()));
+        } else if (pa.isSet() && !sameWorld) {
+            cy = help(g, dx, cy, dw, Tr.t("tutorial.b.elsewhere", b.title()));
+        } else if (!pa.isSet()) {
+            cy = row(g, dx, cy, dw, Tr.t("tutorial.b.from"), Tr.t("tutorial.b.no_place_word")) + 3;
+            cy = wayCard(g, dx, cy, dw, Tr.t("tutorial.b.way_now"), Tr.t("tutorial.b.way_now_text"), link.atOnce(), true, mx, my, () -> setAtOnce(f, t, true));
+            cy = wayCard(g, dx, cy, dw, Tr.t("tutorial.b.way_walk"), Tr.t("tutorial.b.way_walk_text", b.title(), pb.radius()), !link.atOnce(), true, mx, my, () -> setAtOnce(f, t, false));
+            cy = wayCard(g, dx, cy, dw, Tr.t("tutorial.b.way_path"), Tr.t("tutorial.b.way_path_needs", a.title()), false, false, mx, my, () -> {
+            });
+        } else {
+            boolean overlap = Tutorial.overlap(pa, pb);
+            long n = apart(pa, pb);
+            cy = row(g, dx, cy, dw, Tr.t("tutorial.b.apart"), Tr.t(overlap ? "tutorial.b.apart_overlap" : "tutorial.b.apart_n", n)) + 3;
+            cy = wayCard(g, dx, cy, dw, Tr.t("tutorial.b.way_now"), overlap ? Tr.t("tutorial.b.way_now_text") : Tr.t("tutorial.b.way_now_apart", n),
+                    link.atOnce(), overlap, mx, my, () -> setAtOnce(f, t, true));
+            cy = wayCard(g, dx, cy, dw, Tr.t("tutorial.b.way_path"), Tr.t("tutorial.b.way_path_text"), !link.atOnce(), true, mx, my, () -> setAtOnce(f, t, false));
+            if (!link.atOnce() && link.path().isEmpty()) {
+                Ui.text(g, font, Tr.t("tutorial.b.path_missing"), dx, cy, Ui.BAD, TINY);
+                cy += 9;
+            }
+            // a path can be drawn (or drawn again) whichever way is chosen; it is kept for WALKED PATH (D950)
             String k = Tr.t(link.path().isEmpty() ? "tutorial.b.draw_path" : "tutorial.b.redraw");
-            key(g, dx, cy, k, Ui.GOLD, mx, my, () -> action(TutorialEditPacket.Action.DRAW_PATH, f, t));
-            cy += 18;
+            key(g, dx + dw - keyW(k), cy, k, link.atOnce() ? Ui.DIM : Ui.GOLD, mx, my, () -> action(TutorialEditPacket.Action.DRAW_PATH, f, t));
         }
-        key(g, dx, cy, Tr.t("tutorial.b.remove_link"), Ui.DIM, mx, my, () -> {
+        key(g, dx, y + canvasH() - 18, Tr.t("tutorial.b.remove_link"), Ui.DIM, mx, my, () -> {
             List<Tutorial.Link> ls = new ArrayList<>(draft.links());
             ls.removeIf(l -> l.from() == f && l.to() == t);
             changed(draft.withLinks(ls).sanitised());
             linkFrom = linkTo = -1;
         });
+    }
+
+    /** A muted paragraph in the drawer; returns the y under it. */
+    private int help(GuiGraphics g, int x, int y, int w, String text) {
+        for (String line : Ui.wrap(font, text, w, TINY)) {
+            Ui.text(g, font, line, x, y, Ui.MUTED, TINY);
+            y += 7;
+        }
+        return y + 4;
     }
 
     private void settingsDrawer(GuiGraphics g, int dx, int y, int dw, int h, int mx, int my) {
@@ -1026,7 +1398,13 @@ public class TutorialBuilderScreen extends Screen {
 
     private void flash(String s) {
         note = s;
+        noteBad = false;
         noteUntil = Util.getMillis() + 3000;
+    }
+
+    private void flashBad(String s) {
+        flash(s);
+        noteBad = true;
     }
 
     // ------------------------------------------------------------------ actions
@@ -1066,6 +1444,7 @@ public class TutorialBuilderScreen extends Screen {
         pickedPoint = id;
         settings = false;
         linkFrom = linkTo = -1;
+        group.clear(); // the new point's drawer, not the group's (audit of SU-204)
         widgets();
     }
 
@@ -1131,6 +1510,8 @@ public class TutorialBuilderScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mx, double my, int button) {
+        copyMenuWasOpen = copyMenu;
+        copyMenu = false; // any press closes COPY ▾'s menu, a text box's too; its own key opens it again (audit of SU-204)
         if (super.mouseClicked(mx, my, button)) {
             return true;
         }
@@ -1158,6 +1539,42 @@ public class TutorialBuilderScreen extends Screen {
             linkingFrom = p.id();
             return true;
         }
+        if (button == 0 && hasShiftDown()) {
+            // Shift-click adds or takes away a point; Shift-drag on empty canvas draws a box (D944)
+            if (p != null) {
+                java.util.LinkedHashSet<Integer> next = new java.util.LinkedHashSet<>(group);
+                if (next.isEmpty() && pickedPoint >= 0 && pickedPoint != p.id()) {
+                    next.add(pickedPoint);
+                }
+                if (!next.remove(p.id())) {
+                    next.add(p.id());
+                }
+                pickGroup(next);
+            } else {
+                boxing = true;
+                boxX = mx;
+                boxY = my;
+            }
+            return true;
+        }
+        int[] fr = groupFrame();
+        int tabW = fr == null ? 0 : Ui.widthBold(font, Tr.t("tutorial.b.group_tab", group.size()).toUpperCase(Locale.ROOT), TINY) + 8;
+        boolean inFrame = fr != null && (mx >= fr[0] && mx < fr[2] && my >= fr[1] && my < fr[3] || mx >= fr[0] && mx < fr[0] + tabW && my >= fr[1] - 9 && my < fr[1]);
+        if (button == 0 && (p != null && group.contains(p.id()) || p == null && inFrame)) {
+            // a picked point, the frame or its tab: the whole group moves
+            groupDrag = true;
+            groupFrom.clear();
+            for (int id : group) {
+                Tutorial.Point q = draft.point(id);
+                if (q != null) {
+                    groupFrom.put(id, new int[]{q.cx(), q.cy()});
+                }
+            }
+            return true;
+        }
+        if (button == 0 && !group.isEmpty()) {
+            group.clear(); // a plain click elsewhere ends the pick
+        }
         if (p != null && button == 0) {
             dragNode = p.id();
             dragX = mx - nodeX(p);
@@ -1181,6 +1598,27 @@ public class TutorialBuilderScreen extends Screen {
 
     @Override
     public boolean mouseDragged(double mx, double my, int button, double ddx, double ddy) {
+        if (boxing && button == 0) {
+            return true;
+        }
+        if (draft != null && groupDrag && button == 0) {
+            int dx = (int) Math.round((mx - downX) / zoom), dy = (int) Math.round((my - downY) / zoom);
+            List<Tutorial.Point> ps = new ArrayList<>();
+            boolean moved = false;
+            for (Tutorial.Point q : draft.points()) {
+                int[] at = groupFrom.get(q.id());
+                if (at != null && (q.cx() != at[0] + dx || q.cy() != at[1] + dy)) {
+                    ps.add(new Tutorial.Point(q.id(), q.title(), q.icon(), at[0] + dx, at[1] + dy, q.place(), q.popup()));
+                    moved = true;
+                } else {
+                    ps.add(q);
+                }
+            }
+            if (moved) {
+                changed(draft.withPoints(ps));
+            }
+            return true;
+        }
         if (draft != null && dragNode >= 0 && button == 0) {
             Tutorial.Point p = draft.point(dragNode);
             if (p != null) {
@@ -1203,6 +1641,25 @@ public class TutorialBuilderScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double mx, double my, int button) {
+        if (button == 0 && boxing) {
+            boxing = false;
+            double x0 = Math.min(boxX, mx), x1 = Math.max(boxX, mx), y0 = Math.min(boxY, my), y1 = Math.max(boxY, my);
+            if (draft != null && x1 - x0 + y1 - y0 > 3) {
+                List<Integer> inside = new ArrayList<>();
+                for (Tutorial.Point q : draft.points()) {
+                    if (nodeX(q) >= x0 && nodeX(q) <= x1 && nodeY(q) >= y0 && nodeY(q) <= y1 && inCanvas(nodeX(q), nodeY(q))) {
+                        inside.add(q.id());
+                    }
+                }
+                pickGroup(inside);
+            }
+            return true;
+        }
+        if (button == 0 && groupDrag) {
+            groupDrag = false;
+            groupFrom.clear();
+            return true;
+        }
         if (button == 0 && pressed != null) {
             Ui.Hit was = pressed;
             pressed = null;
