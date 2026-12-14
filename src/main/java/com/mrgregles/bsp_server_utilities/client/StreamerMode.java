@@ -167,17 +167,17 @@ public final class StreamerMode {
         return com.mrgregles.bsp_server_utilities.ServerUtilsClientConfig.streamOutput();
     }
 
-    /** Saves the output; while on, swaps to it at once. Spout2 chosen again after it fell back to the stream window tries it again. */
+    /** Saves the output; while on, swaps to it at once. Choosing an output puts away the card saying why Spout2 failed. */
     public static void setOutput(String o) {
-        boolean retry = on && !spout && "spout2".equals(o) && SpoutOutput.available();
-        if (o.equals(output()) && !retry) {
+        spoutProblem = null;
+        if (o.equals(output())) {
             return;
         }
         com.mrgregles.bsp_server_utilities.ServerUtilsClientConfig.setStream(o, fps(), hidden());
         if (on) {
             closeOutput();
             if (!openOutput()) {
-                set(false); // the whole off path: picture freed, the player told (audit, SU-135)
+                stop(true); // the whole off path, picture freed; openOutput has told the player why (audit, SU-135)
                 return;
             }
             resetStats(); // the minute line names one output (audit, SU-160)
@@ -216,6 +216,7 @@ public final class StreamerMode {
             return;
         }
         if (want) {
+            spoutProblem = null; // a new try: the card shows again only if this one fails
             if (!openOutput()) {
                 return;
             }
@@ -226,15 +227,55 @@ public final class StreamerMode {
             say(Component.translatable(spout ? "message.bsp_server_utilities.streamer.on_spout" : "message.bsp_server_utilities.streamer.on")
                     .withStyle(ChatFormatting.AQUA));
         } else {
-            on = false;
-            ready = false;
-            closeOutput();
-            if (target != null) {
-                target.destroyBuffers();
-                target = null;
-            }
+            stop(false);
+        }
+    }
+
+    /** Turns Streamer Mode off: the output closed, the picture freed; {@code quiet} when the player was just told why. */
+    private static void stop(boolean quiet) {
+        if (!on) {
+            return;
+        }
+        on = false;
+        ready = false;
+        closeOutput();
+        if (target != null) {
+            target.destroyBuffers();
+            target = null;
+        }
+        if (!quiet) {
             say(Component.translatable("message.bsp_server_utilities.streamer.off").withStyle(ChatFormatting.GRAY));
         }
+    }
+
+    /** Why Spout2 could not start or stopped, for the menu's red card (D994): {@code why} in plain words. */
+    public record SpoutProblem(boolean stopped, String why) {
+    }
+
+    @Nullable
+    private static SpoutProblem spoutProblem;
+
+    /** The card's problem, or null while there is none (or it was put away). */
+    @Nullable
+    public static SpoutProblem spoutProblem() {
+        return spoutProblem;
+    }
+
+    /** The card's ✕. */
+    public static void clearSpoutProblem() {
+        spoutProblem = null;
+    }
+
+    /**
+     * Spout2 could not start or stopped (D992, D993): the menu's card and chat say why, in plain words, and the log has
+     * Spout's details. The stream window is never opened in its place: the streamer chooses what happens next.
+     */
+    private static void spoutFailed(boolean stopped) {
+        String why = SpoutOutput.failureWhy();
+        spoutProblem = new SpoutProblem(stopped, why);
+        BSPServerUtilities.LOGGER.warn("Streamer Mode: Spout2 {}: {} [{}]", stopped ? "stopped" : "could not start", why, SpoutOutput.failure());
+        say(Component.translatable("message.bsp_server_utilities.streamer." + (stopped ? "spout_stopped" : "spout_failed"), why, SpoutOutput.detailsWhere())
+                .withStyle(ChatFormatting.RED));
     }
 
     /** Whether this session's stream goes out over Spout2 (else the stream window). */
@@ -247,7 +288,7 @@ public final class StreamerMode {
 
     /**
      * Opens the chosen output (D701, D717): Spout2 when chosen and this is 64-bit Windows, else the stream window. When
-     * Spout2 cannot start, the stream window opens instead and the player is told why.
+     * Spout2 cannot start, nothing opens and the player is told why (D993).
      */
     private static boolean openOutput() {
         spout = false;
@@ -256,7 +297,8 @@ public final class StreamerMode {
                 spout = true;
                 return true;
             }
-            say(Component.translatable("message.bsp_server_utilities.streamer.spout_failed", String.valueOf(SpoutOutput.failure())).withStyle(ChatFormatting.GOLD));
+            spoutFailed(false);
+            return false;
         }
         if (!StreamWindow.open()) {
             say(Component.translatable("message.bsp_server_utilities.streamer.no_window").withStyle(ChatFormatting.RED));
@@ -359,16 +401,10 @@ public final class StreamerMode {
         long t0 = System.nanoTime();
         try {
             if (spout) {
-                if (!SpoutOutput.send(target)) { // Spout refused or stopped reaching OBS: carry on in the stream window
-                    String key = SpoutOutput.everPublished() ? "spout_stopped" : "spout_failed";
-                    say(Component.translatable("message.bsp_server_utilities.streamer." + key, String.valueOf(SpoutOutput.failure())).withStyle(ChatFormatting.GOLD));
-                    resetStats();
-                    SpoutOutput.close();
-                    spout = false;
-                    if (!StreamWindow.open()) {
-                        set(false);
-                        return;
-                    }
+                if (!SpoutOutput.send(target)) { // a hard failure (D992): Streamer Mode turns off and says why (D993)
+                    spoutFailed(SpoutOutput.everPublished());
+                    stop(true);
+                    return;
                 }
             } else if (!StreamWindow.present(target)) {
                 set(false); // the streamer closed the stream window
@@ -386,7 +422,8 @@ public final class StreamerMode {
                     target == null ? 0 : target.width, target == null ? 0 : target.height);
             if (spout) { // how many reached OBS: a frozen OBS picture shows here as frames sent but not published (SU-160)
                 int[] c = SpoutOutput.takeCounts();
-                BSPServerUtilities.LOGGER.info("Streamer Mode: Spout published {} of {} frames sent{}", c[1], c[0],
+                BSPServerUtilities.LOGGER.info("Streamer Mode: Spout published {} of {} frames sent, {} stalls of {} s or more{}", c[1], c[0], c[2],
+                        com.mrgregles.bsp_server_utilities.streamer.SpoutWatch.STALL_MS / 1000,
                         SpoutOutput.countsFrames() ? "" : " (Spout's frame counting is off: only refused frames can be seen)");
             }
             resetStats();

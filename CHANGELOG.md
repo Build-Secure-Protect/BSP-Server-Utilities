@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.31.1] - 2026-12-14
+
+A client fix for Streamer Mode's Spout2 output. Nothing on the server side changed: the network protocol is still 15, so a 0.31.1 client joins a 0.31.0 server and the other way round.
+
+### Fixed
+- Spout2 showed in OBS for a few seconds, flickered, went away, and Streamer Mode switched to the stream window, at Match, 60 or 30 fps; restarting OBS or the game sometimes helped, in no fixed order (SU-230). The check for frames that never reach OBS read Spout's frame rate (`GetFps`, method-table slot 11 of the shipped `SpoutLibrary.dll`) as its frame count (`GetFrame`, slot 12): the DLL puts its two `GetName` methods side by side, which moves every later method down one slot. The value read was a leftover that never changed for the whole session, so when it read as a positive number the check took every frame for a skipped one, remade the sender after 60 frames (the flicker, and OBS's Spout2 plugin before 1.15 keeps the old picture when a sender comes back at the same size) and gave up after 60 more. Slot 12 is read now, and only while Spout says it counts frames (`IsFrameCountEnabled`, slot 40; off unless SpoutSettings turns it on).
+
+### Changed
+- Spout2 stops only on a hard failure: its sender cannot be made, or Spout refuses every frame while its sender exists (its OpenGL–DirectX link, GL/DX interop, is gone, as when remaking it for a new window size failed), each for 3 seconds and at least 10 frames in a row, whatever the frame rate; or a call into Spout's library fails (SU-230). A frame Spout accepts but skips (its wait for the shared texture timed out, or the GL/DX lock or the copy failed: Spout still answers yes) can be seen only while Spout counts frames; a count that stops moving for 3 seconds is written to the log with its length when it moves again, and never stops Spout. The sender is never remade behind OBS's back.
+- When Spout2 could not start or stopped, Streamer Mode turns off and says why, in chat and on a red card in the menu's output row, and never opens the stream window in its place (SU-230). The card names the cause in plain words (the library could not be loaded, the sender could not be made, the GL/DX link was lost, or a call into Spout failed) and where the details are; a reason too long for three lines ends in … and shows whole on hover. ✕ puts it away, and turning Streamer Mode on tries again.
+- Spout's own log goes to `logs/bsp-spout.log` in the game folder, new each session (named in chat and on the card only when Spout really wrote it), with what Spout says about its DirectX device, the GL/DX interop, the shared texture and any lock that fails (SU-230). The game log says whether Spout counts frames, and its minute line counts stalls of 3 seconds or more.
+
 ## [0.31.0] - 2026-12-13
 
 Tutorial builder changes: links that open the next popup at once, a key for the builder, and copying points (one alone, or several with their links and paths, so a section can repeat in another branch without a loop). The network protocol is 15, so the modpack and every server update together. Built against BSP-Core 1.31.0, like 0.30.0. Audited before release by two independent reviews (the server's rules and the builder screen).

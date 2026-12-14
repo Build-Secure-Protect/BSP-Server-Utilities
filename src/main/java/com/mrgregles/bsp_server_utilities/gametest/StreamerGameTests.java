@@ -260,102 +260,174 @@ public class StreamerGameTests {
         h.succeed();
     }
 
-    /** SU-160: a Spout sender that stops publishing frames is made again once, then given up; a working one is left alone. */
+    /**
+     * SU-230 (D992): only hard failures stop Spout, judged in time so Match, 60 and 30 fps get the same; a frame count that
+     * does not move is a stall for the log, never a reason to stop or remake the sender.
+     */
     @GameTest(template = EMPTY)
-    public void streamer_spout2_notices_frames_that_never_reach_obs(GameTestHelper h) {
+    public void streamer_spout2_stops_only_on_hard_failures(GameTestHelper h) {
         SpoutWatch w = new SpoutWatch();
-        for (int i = 1; i <= 2000; i++) {
-            h.assertTrue(w.record(true, i) == SpoutWatch.Verdict.OK, "frames accepted and counted carry on (" + i + ")");
-        }
-        h.assertTrue(java.util.Arrays.equals(w.takeCounts(), new int[]{2000, 2000}), "all 2000 counted as published");
-        h.assertTrue(java.util.Arrays.equals(w.takeCounts(), new int[]{0, 0}), "the counts start again after being read");
-
-        w.reset();
-        for (int i = 0; i < 2000; i++) {
-            h.assertTrue(w.record(true, 0) == SpoutWatch.Verdict.OK, "with Spout's frame counting off, accepted frames carry on");
-        }
-
-        // accepted but the count stuck (Spout skipped the copy): restart after STALL sends, give up after STALL more
-        w.reset();
-        w.record(true, 1);
-        for (int i = 1; i < SpoutWatch.STALL; i++) {
-            h.assertTrue(w.record(true, 1) == SpoutWatch.Verdict.OK, "a short stall is waited out (" + i + ")");
-        }
-        h.assertTrue(w.record(true, 1) == SpoutWatch.Verdict.RESTART, "a second of the same frame count makes the sender again");
-        for (int i = 1; i < SpoutWatch.STALL; i++) {
-            h.assertTrue(w.record(false, 0) == SpoutWatch.Verdict.OK, "after the restart it is given time again (" + i + ")");
-        }
-        h.assertTrue(w.record(false, 0) == SpoutWatch.Verdict.GIVE_UP, "still nothing after the restart: give up (the stream window takes over)");
-
-        // refused while initialised, the other silent case: a restart that works is kept, and once settled may restart again
-        w.reset();
-        for (int i = 1; i < SpoutWatch.STALL; i++) {
-            w.record(false, 0);
-        }
-        h.assertTrue(w.record(false, 0) == SpoutWatch.Verdict.RESTART, "refused frames make the sender again");
-        for (int i = 1; i <= SpoutWatch.SETTLED; i++) {
-            h.assertTrue(w.record(true, i) == SpoutWatch.Verdict.OK, "the remade sender publishes (" + i + ")");
-        }
-        for (int i = 1; i < SpoutWatch.STALL; i++) {
-            w.record(false, SpoutWatch.SETTLED);
-        }
-        h.assertTrue(w.record(false, SpoutWatch.SETTLED) == SpoutWatch.Verdict.RESTART, "after it settled, a new stall gets its own restart");
-
-        // lone refused or skipped (accepted, count unmoved) frames among good ones never act
-        w.reset();
-        long f = 0;
-        for (int i = 0; i < 5000; i++) {
-            boolean refused = i % 7 == 0, skipped = i % 11 == 0;
-            if (!refused && !skipped) {
-                f++;
+        int[] rates = {30, 60, 144, 500};
+        // the owner's case: SU-160 read GetFps's slot, a fixed leftover value, as the frame count. With Spout's frame
+        // counting off (the usual) no count is read and nothing stalls; with it on, a count fixed from the first frame is a
+        // stall, told once, and a minute of it at any rate never stops Spout
+        for (int fps : rates) {
+            for (long fixed : new long[]{0, 1, 0x5C0, 2_000_000_000L, -12_345}) {
+                for (boolean counting : new boolean[]{false, true}) {
+                    w.reset();
+                    w.counting(counting);
+                    int began = 0;
+                    for (int i = 0; i < fps * 60; i++) {
+                        long t = 1_000_000 + i * 1000L / fps;
+                        SpoutWatch.Verdict v = w.record(t, true, true, fixed);
+                        h.assertTrue(v != SpoutWatch.Verdict.GIVE_UP, "accepted frames never stop Spout (" + fixed + ", " + fps + " fps, counting " + counting + ")");
+                        if (v == SpoutWatch.Verdict.STALL_BEGAN) {
+                            began++;
+                            h.assertTrue(t - 1_000_000 >= SpoutWatch.STALL_MS, "a stall from the first frame is told after " + SpoutWatch.STALL_MS + " ms");
+                        } else {
+                            h.assertTrue(v == SpoutWatch.Verdict.OK, "otherwise it carries on: " + v);
+                        }
+                    }
+                    h.assertTrue(began == (counting ? 1 : 0), "told " + began + " times (counting " + counting + ", " + fps + " fps)");
+                    h.assertTrue(w.everPublished(), "the first frame went out");
+                }
             }
-            h.assertTrue(w.record(!refused, f) == SpoutWatch.Verdict.OK, "an odd refused or skipped frame is not a stall (" + i + ")");
         }
-
-        // counts that jump, fall back to 0 or start counting part way are still moving
+        int[] c = w.takeCounts();
+        h.assertTrue(c[0] == 500 * 60 && c[1] == 1 && c[2] == 1, "counting on, stuck from the start: one published, one stall: " + Arrays.toString(c));
         w.reset();
-        long[] counts = {0, 0, 0, 1, 2, 5, 9, 0, 1, 2, 100, 3};
-        for (long c : counts) {
-            h.assertTrue(w.record(true, c) == SpoutWatch.Verdict.OK, "a moving count carries on (" + c + ")");
-        }
-        h.assertTrue(w.countsFrames() && w.everPublished(), "it saw Spout count frames, and frames published");
-        w.reset();
-        h.assertTrue(!w.countsFrames() && !w.everPublished(), "a new sender has seen nothing yet");
         for (int i = 0; i < 100; i++) {
-            w.record(true, 0);
+            w.record(i * 16L, true, true, 7);
         }
-        h.assertTrue(!w.countsFrames() && w.everPublished(), "frame counting off: published, but counting not seen");
+        c = w.takeCounts();
+        h.assertTrue(c[0] == 100 && c[1] == 100 && c[2] == 0, "counting off: every accepted frame is published: " + Arrays.toString(c));
+        h.assertTrue(Arrays.equals(w.takeCounts(), new int[]{0, 0, 0}), "the counts start again after being read");
 
-        // a remade sender whose frames are accepted but whose count is stuck again: give up
-        w.reset();
-        for (int i = 0; i < SpoutWatch.STALL; i++) {
-            w.record(true, 7);
-        }
-        // the first of those moved (from nothing to 7), so one more makes STALL unmoved sends
-        h.assertTrue(w.record(true, 7) == SpoutWatch.Verdict.RESTART, "a stuck count makes the sender again");
-        w.record(true, 1);
-        for (int i = 1; i < SpoutWatch.STALL; i++) {
-            h.assertTrue(w.record(true, 1) == SpoutWatch.Verdict.OK, "the remade sender is given its time (" + i + ")");
-        }
-        h.assertTrue(w.record(true, 1) == SpoutWatch.Verdict.GIVE_UP, "stuck again after the restart: give up");
-
-        // after a restart, odd bad frames do not keep another restart from being allowed once enough frames got through
-        w.reset();
-        for (int i = 0; i < SpoutWatch.STALL; i++) {
-            w.record(false, 0);
-        }
-        f = 0;
-        for (int i = 0; i < SpoutWatch.SETTLED * 2; i++) {
-            boolean bad = i % 50 == 0;
-            if (!bad) {
-                f++;
+        // a real stall (the count moved, then stuck): told once after STALL_MS, never stopped, its end told with its length
+        for (int fps : rates) {
+            w.reset();
+            w.counting(true);
+            long f = 0;
+            int i = 0;
+            for (; i < 10; i++) {
+                h.assertTrue(w.record(i * 1000L / fps, true, true, ++f) == SpoutWatch.Verdict.OK, "a moving count");
             }
-            w.record(!bad, f);
+            long stuckAt = i * 1000L / fps, t = stuckAt;
+            int began = 0;
+            for (; t < stuckAt + 60_000; i++, t = i * 1000L / fps) {
+                SpoutWatch.Verdict v = w.record(t, true, true, f);
+                h.assertTrue(v != SpoutWatch.Verdict.GIVE_UP, "a stall never stops Spout (" + fps + " fps, " + (t - stuckAt) + " ms)");
+                if (v == SpoutWatch.Verdict.STALL_BEGAN) {
+                    began++;
+                    h.assertTrue(t - stuckAt >= SpoutWatch.STALL_MS, "told only after " + SpoutWatch.STALL_MS + " ms, at " + (t - stuckAt));
+                    h.assertTrue(w.stallFrame() == f, "the stuck count is named");
+                }
+            }
+            h.assertTrue(began == 1, "a minute's stall is told once at " + fps + " fps, not " + began + " times");
+            h.assertTrue(w.record(t, true, true, f + 1) == SpoutWatch.Verdict.STALL_ENDED, "the count moving again is told");
+            h.assertTrue(w.lastStallMs() == t - stuckAt, "with the stall's length: " + w.lastStallMs() + " ms, not " + (t - stuckAt));
+            h.assertTrue(w.record(t + 10, true, true, f + 2) == SpoutWatch.Verdict.OK, "and then it carries on");
+            h.assertTrue(w.takeCounts()[2] == 1, "the minute line counts the stall");
         }
-        for (int i = 1; i < SpoutWatch.STALL; i++) {
-            w.record(false, f);
+        // a short stall is not told; a count that goes back to 0 (a sender Spout made again) or wraps has moved
+        w.reset();
+        w.counting(true);
+        long t0 = 0;
+        w.record(t0, true, true, 1);
+        w.record(t0 += 16, true, true, 2);
+        for (int i = 0; i < 100; i++) {
+            h.assertTrue(w.record(t0 += 16, true, true, 2) == SpoutWatch.Verdict.OK, "1.6 s stuck is not told");
         }
-        h.assertTrue(w.record(false, f) == SpoutWatch.Verdict.RESTART, "600 frames published since the restart, with odd bad ones between: a new stall gets a restart");
+        h.assertTrue(w.record(t0 += 16, true, true, 3) == SpoutWatch.Verdict.OK, "nothing to say when it moves again");
+        for (long next : new long[]{0, 1, 2, Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE + 1}) {
+            h.assertTrue(w.record(t0 += 16, true, true, next) == SpoutWatch.Verdict.OK, "a count going to " + next + " has moved");
+        }
+        h.assertTrue(w.takeCounts()[1] == 2 + 1 + 6, "those were all published");
+
+        // the sender cannot be made: refused, never initialised, for HARD_MS and HARD_SENDS in a row, at any rate
+        for (int fps : rates) {
+            w.reset();
+            long t = 5000;
+            SpoutWatch.Verdict v = SpoutWatch.Verdict.OK;
+            int sends = 0;
+            long last = t;
+            while (v == SpoutWatch.Verdict.OK) {
+                last = 5000 + sends * 1000L / fps;
+                v = w.record(last, false, false, 0);
+                sends++;
+                h.assertTrue(sends < fps * 10, "it gives up in the end at " + fps + " fps");
+            }
+            long took = last - 5000;
+            h.assertTrue(v == SpoutWatch.Verdict.GIVE_UP && w.reason() == SpoutWatch.Reason.NO_SENDER, "a sender never made: NO_SENDER at " + fps + " fps");
+            h.assertTrue(took >= SpoutWatch.HARD_MS && took <= SpoutWatch.HARD_MS + 1000 / fps + 1 && sends >= SpoutWatch.HARD_SENDS,
+                    "given " + SpoutWatch.HARD_MS + " ms whatever the rate: " + took + " ms, " + sends + " sends at " + fps + " fps");
+            h.assertTrue(!w.everPublished(), "nothing went out: a failed start");
+        }
+        // a slow game (2 frames a second) still gets HARD_SENDS tries
+        w.reset();
+        int sends = 0;
+        long t = 0;
+        while (w.record(t, false, false, 0) == SpoutWatch.Verdict.OK) {
+            sends++;
+            t += 500;
+        }
+        h.assertTrue(sends + 1 == SpoutWatch.HARD_SENDS, "at 2 fps it waits for " + SpoutWatch.HARD_SENDS + " sends: " + (sends + 1));
+
+        // refused while the sender exists: its GL/DX link failed, LINK_LOST; a stop, as frames went out before
+        w.reset();
+        t = 0;
+        for (int i = 0; i < 100; i++) {
+            w.record(t += 16, true, true, 0);
+        }
+        long from = t;
+        SpoutWatch.Verdict v;
+        do {
+            v = w.record(t += 16, false, true, 0);
+        } while (v == SpoutWatch.Verdict.OK && t < from + 10_000);
+        h.assertTrue(v == SpoutWatch.Verdict.GIVE_UP && w.reason() == SpoutWatch.Reason.LINK_LOST && t - from >= SpoutWatch.HARD_MS,
+                "every frame refused for " + SpoutWatch.HARD_MS + " ms with the sender made: LINK_LOST after " + (t - from) + " ms");
+        h.assertTrue(w.everPublished(), "frames went out first: Spout stopped, not failed to start");
+
+        // a refused run that was initialised and then not (the sender released inside Spout) is still a lost link
+        w.reset();
+        t = 0;
+        for (int i = 0; i < 200; i++) {
+            v = w.record(t += 16, false, i < 5, 0);
+            if (v != SpoutWatch.Verdict.OK) {
+                break;
+            }
+        }
+        h.assertTrue(v == SpoutWatch.Verdict.GIVE_UP && w.reason() == SpoutWatch.Reason.LINK_LOST, "initialised at the start of the run: LINK_LOST");
+
+        // one frame accepted ends a run of refusals; odd refusals among good frames never stop Spout
+        w.reset();
+        t = 0;
+        for (int i = 0; i < 20_000; i++) {
+            boolean refused = i % 50 < 40; // 40 refused, then 10 accepted, over and over (0.64 s refused runs)
+            h.assertTrue(w.record(t += 16, !refused, true, 0) == SpoutWatch.Verdict.OK, "refusals broken by accepted frames carry on (" + i + ")");
+        }
+
+        // a call into Spout that threw
+        w.reset();
+        h.assertTrue(w.callFailed() == SpoutWatch.Verdict.GIVE_UP && w.reason() == SpoutWatch.Reason.CALL_FAILED, "a failed call gives up with its reason");
+        w.reset();
+        h.assertTrue(w.reason() == null, "a new sender has no reason");
+
+        // every reason has its plain words for the menu's card and chat, and the card's other lines are there (D994)
+        Set<String> lang;
+        try (var in = StreamerGameTests.class.getResourceAsStream("/assets/bsp_server_utilities/lang/en_us.json")) {
+            lang = com.google.gson.JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject().keySet();
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+        for (SpoutWatch.Reason r : SpoutWatch.Reason.values()) {
+            h.assertTrue(lang.contains("gui.bsp_server_utilities.streamer.spout_why." + r.key()), "plain words for " + r);
+        }
+        for (String k : List.of("gui.bsp_server_utilities.streamer.spout_stopped", "gui.bsp_server_utilities.streamer.spout_not_started",
+                "gui.bsp_server_utilities.streamer.spout_dismiss", "gui.bsp_server_utilities.streamer.spout_log",
+                "message.bsp_server_utilities.streamer.spout_failed", "message.bsp_server_utilities.streamer.spout_stopped")) {
+            h.assertTrue(lang.contains(k), "the language file has " + k);
+        }
         h.succeed();
     }
 }

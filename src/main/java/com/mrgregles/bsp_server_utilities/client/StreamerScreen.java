@@ -35,7 +35,7 @@ import java.util.TreeMap;
 public final class StreamerScreen extends Screen {
     private static final int W = 440, H = 242, BAR = 20, FOOT = 13;
     private static final int P = 0xF010151C, S = 0xFF0B0E13, D = 0xFF2A2F3A, HOT = 0xFF3A4150, M = 0x9AA3B5, T = 0xE6EAF2, I = 0x6B7180,
-            Q = 0x19D3B0, G = 0xFFD23A, RED = 0xFF6B5C, ROW_LINE = 0xFF1A1F27;
+            Q = 0x19D3B0, G = 0xFFD23A, RED = 0xFF6B5C, CARD_RED = 0xFF2A1216, ROW_LINE = 0xFF1A1F27;
     private static final int TILE_W = 117, TILE_H = 34, TILE_GAP = 6, TILE_STEP = TILE_H + 5, TILES_X = 192, TOP = 26;
     private static final int LIST_X = 8, LIST_Y = 24, LIST_W = W - 16, LIST_H = H - FOOT - 2 - LIST_Y;
 
@@ -196,15 +196,17 @@ public final class StreamerScreen extends Screen {
                 Component.literal(Tr.t("streamer.out_window_tip")));
         key(g, 96, 56, 88, 12, Tr.t("streamer.out_spout"), spoutChosen, spoutHere, lx, ly, () -> StreamerMode.setOutput("spout2"),
                 Component.literal(Tr.t(spoutHere ? "streamer.spout_tip" : "streamer.spout_windows")));
+        // why Spout2 could not start or stopped (D994): a red card under the output keys; the rows below move down for it
+        int dy = spoutCard(g, 8, 70, 176, lx, ly);
         // the frame rate
-        label(g, Tr.t("streamer.fps"), 8, 75);
+        label(g, Tr.t("streamer.fps"), 8, 75 + dy);
         int f = StreamerMode.fps();
-        key(g, 64, 72, 34, 12, Tr.t("streamer.fps_match"), f == 0, true, lx, ly, () -> StreamerMode.setFps(0), Component.literal(Tr.t("streamer.fps_tip")));
-        key(g, 100, 72, 22, 12, "60", f == 60, true, lx, ly, () -> StreamerMode.setFps(60), Component.literal(Tr.t("streamer.fps_tip")));
-        key(g, 124, 72, 22, 12, "30", f == 30, true, lx, ly, () -> StreamerMode.setFps(30), Component.literal(Tr.t("streamer.fps_tip")));
-        // the live preview
-        label(g, Tr.t("streamer.preview"), 8, 90);
-        int px = 8, py = 98, pw = 176, ph = 99;
+        key(g, 64, 72 + dy, 34, 12, Tr.t("streamer.fps_match"), f == 0, true, lx, ly, () -> StreamerMode.setFps(0), Component.literal(Tr.t("streamer.fps_tip")));
+        key(g, 100, 72 + dy, 22, 12, "60", f == 60, true, lx, ly, () -> StreamerMode.setFps(60), Component.literal(Tr.t("streamer.fps_tip")));
+        key(g, 124, 72 + dy, 22, 12, "30", f == 30, true, lx, ly, () -> StreamerMode.setFps(30), Component.literal(Tr.t("streamer.fps_tip")));
+        // the live preview (shorter while the card shows)
+        label(g, Tr.t("streamer.preview"), 8, 90 + dy);
+        int px = 8, py = 98 + dy, pw = 176, ph = 99 - dy;
         g.fill(px - 1, py - 1, px + pw + 1, py + ph + 1, D);
         g.fill(px, py, px + pw, py + ph, S);
         int[] pic = StreamerMode.preview();
@@ -255,6 +257,45 @@ public final class StreamerScreen extends Screen {
         drawSwitch(g, TILES_X + ow - 50, oy + 3, otherHidden);
         hits.add(new Hit(TILES_X, oy, ow, 17, () -> StreamerMode.setHidden(List.of(StreamerCatalog.OTHER_MENUS), !otherHidden),
                 Component.literal(Tr.t("streamer.other_menus.tip"))));
+    }
+
+    /**
+     * The red card saying why Spout2 could not start or stopped (D994), with ✕ to put it away; its height plus a gap, or 0
+     * while there is nothing to say. The reason in plain words (at most three lines, ending "…" if cut; the whole of it on
+     * hover), then where the details are (wrapped, at most two lines).
+     */
+    private int spoutCard(GuiGraphics g, int x, int y, int w, float lx, float ly) {
+        StreamerMode.SpoutProblem p = StreamerMode.spoutProblem();
+        if (p == null) {
+            return 0;
+        }
+        int textW = (int) ((w - 10) / 0.75f);
+        String details = Tr.t("streamer.spout_log", SpoutOutput.detailsWhere());
+        List<FormattedCharSequence> why = font.split(Component.literal(p.why()), textW);
+        boolean cut = why.size() > 3;
+        if (cut) {
+            why = font.split(Component.literal(clip(p.why(), textW * 3 - textW / 3)), textW);
+            why = why.subList(0, Math.min(3, why.size()));
+        }
+        List<FormattedCharSequence> where = font.split(Component.literal(details), textW);
+        where = where.subList(0, Math.min(2, where.size()));
+        int h = 14 + (why.size() + where.size()) * 8 + 2;
+        g.fill(x, y, x + w, y + h, 0xFF000000 | RED);
+        g.fill(x + 1, y + 1, x + w - 1, y + h - 1, CARD_RED);
+        small(g, Tr.t(p.stopped() ? "streamer.spout_stopped" : "streamer.spout_not_started"), x + 5, y + 4, RED);
+        int ty = y + 14;
+        for (FormattedCharSequence line : why) {
+            small(g, line, x + 5, ty, T);
+            ty += 8;
+        }
+        for (FormattedCharSequence line : where) {
+            small(g, line, x + 5, ty, M);
+            ty += 8;
+        }
+        hits.add(new Hit(x, y, w, h, () -> {
+        }, cut ? Component.literal(p.why() + "\n" + details) : null)); // the whole reason on hover when cut; ✕ is added after, so it wins
+        key(g, x + w - 13, y + 2, 11, 9, "✕", false, true, lx, ly, StreamerMode::clearSpoutProblem, Component.literal(Tr.t("streamer.spout_dismiss")));
+        return h + 4;
     }
 
     private void modPage(GuiGraphics g, ModView m, float lx, float ly) {

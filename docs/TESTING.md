@@ -3833,3 +3833,44 @@ Also: the canvas's hint line is shortened so it is not cut at GUI scale 4 on 192
 
 **Untested in a client and on the network: all of it.** The checklists above (SU-200 to SU-204) are the in-game checks; a modpack on 0.31.0 and every server on 0.31.0 are needed (protocol 15).
 
+
+## 2026-12-14: Spout2 shows in OBS for a few seconds, flickers and closes (SU-230, 0.31.1; D990 to D995)
+
+**The report.** Windows 11, RTX 5090, NVIDIA Studio driver 617.42, OBS with a Spout2 Capture of "BSP Stream". With Spout2 chosen, at Match, 60 or 30 fps, OBS showed the game for 2 to 3 seconds, flickered and went empty; the game opened the stream window and Spout2 was off. Restarting OBS or the game, or removing and adding the capture again, sometimes helped, never in the same order.
+
+**The cause, found in the shipped DLL.** SU-160's check for frames that never reach OBS called method-table slot 11 of the Spout object as `GetFrame`. In the shipped `SpoutLibrary.dll` (sha256 c76ac338…d923) the table, read from `GetSpout` (the object's table at 0x180052930) and disassembled, is: 0 SetSenderName, 2 ReleaseSender, 4 SendTexture, 6 IsInitialized, 7 GetName(std::string), 8 GetName(), 9 GetWidth, 10 GetHeight, **11 GetFps** (returns a double in XMM0), **12 GetFrame**, 13 GetHandle, …, 40 IsFrameCountEnabled. The compiler put the header's second `GetName` (declared near the end) beside the first, so everything after it moved down a slot. `GetFps` leaves RAX as it was, so the "frame count" was a leftover that stayed the same for the whole session:
+- when its low 32 bits read as a positive number, the check saw a count stuck from the first frame, remade the sender after 60 sends (the flicker; OBS's Spout2 plugin before 1.15 also keeps the old shared texture when a sender comes back at the same size) and gave up after 60 more (the switch to the stream window): 2 seconds at 60 fps, 4 at 30;
+- when negative, the check never fired, which is why the same setup sometimes worked after a restart.
+- Also found: Spout's frame counting is off unless SpoutSettings turns it on (registry `Framecount`), so `GetFrame` is 0 on most computers anyway; and `SendTexture` returns true when it skips a frame (texture wait timed out, or the GL/DX interop lock failed).
+
+**The fix (client only).**
+- `GetFrame` is slot 12, read only while `IsFrameCountEnabled` (slot 40) says Spout counts frames. The log's start line says which.
+- Spout stops only on a hard failure (D992): the sender cannot be made (refused, never initialised), or every frame is refused while the sender exists (in 2.007.018: its GL/DX interop objects are gone, as after a failed `CreateInterop` when the window size changed), each for 3 seconds and 10 sends in a row on a monotonic clock, whatever the frame rate; or a call into Spout throws. A frame Spout accepts but skips (texture wait timed out, GL/DX lock or copy failed: it still answers true) shows only as a frame count that stops moving, and only while Spout counts frames: a stall, written to the log once after 3 seconds and again, with its length, when it moves; never a reason to stop. With frame counting off (the default) such a freeze cannot be seen at all. The sender is never remade.
+- On a hard failure Streamer Mode turns off (D993); chat says why, and a red card in the menu's output row names the cause in plain words with where the details are (D994); `logs/bsp-spout.log` is named only when Spout really wrote it. The stream window is never opened in Spout's place. ✕ on the card puts it away; turning Streamer Mode on tries again.
+- Spout's own log goes to `logs/bsp-spout.log` (new each session, notice level), through the DLL's exported `spoututils` functions.
+
+**Network:** no packet, protocol (still 15), channel, registry or server code changed. A 0.31.1 client joins a 0.31.0 server. The staff CLIENTS tab may flag the owner's client as "file differs" for BSP-Server Utilities against the trusted setup: a flag, never a refusal. TRUST MY SETUP again clears it.
+
+**GameTests:** 410/410; new `streamer_spout2_stops_only_on_hard_failures` (the fixed leftover value at 30, 60, 144 and 500 fps for a minute never stops Spout, with frame counting off or on, and with it on is told once as a stall; a real stall is told once, never stops Spout, and its end gives its length; counts going back to 0 or wrapping have moved; a sender never made gives up as NO_SENDER after 3 s whatever the rate, and after 10 sends at 2 fps; refusals while initialised, or initialised at the start of the run, give up as LINK_LOST; refusals broken by accepted frames carry on; every reason has its plain words). It replaces SU-160's `streamer_spout2_notices_frames_that_never_reach_obs`.
+
+**Untested on Windows, on the owner's GPU and in OBS: all of it.** Checks, on the Windows PC with this jar in the modpack (the server stays on 0.31.0):
+1. **Join** the BSP server with the 0.31.1 client. It joins.
+2. **Start:** Esc › eye key › Output SPOUT2 · WINDOWS, then ON. Chat says it is sending over Spout2. `logs/latest.log` has "Spout 2.007.018 loaded; sending as "BSP Stream"; Spout's frame counting on/off; Spout's own log: …\logs\bsp-spout.log".
+3. **OBS:** the Spout2 Capture shows the game, live, for at least 5 minutes, at Match, then 60, then 30 (change the rate in the menu while it runs). No flicker; no BSP Stream window opens; Streamer Mode stays on.
+4. **OBS connecting later:** with Streamer Mode on, close OBS and open it again; then hide and show the Spout2 source; then remove it and add it again. The game carries on each time, and OBS shows the live picture once the source is back.
+5. **Resize** the game window and toggle fullscreen (F11) with Spout2 on. OBS follows the new size (it may blink once). If the plugin is older than 1.15 and the picture freezes after a resize, note the plugin version.
+6. **The minute line** in `latest.log`: "Spout published N of M frames sent, 0 stalls of 3 s or more". With frame counting off (the usual), N equals M.
+7. **Turn off and on** from the menu, the key and `/streamer off|on`: OBS's source goes empty when off and is live again when on.
+8. **The red card** (only if Spout2 fails): Streamer Mode is off, chat says "Spout2 could not start: …" or "Spout2 stopped: …", and the menu shows the red card under the output keys with the reason and "Details: logs/bsp-spout.log, logs/latest.log" (on two lines); the frame-rate keys and the preview move down and stay inside the box. ✕ puts the card away; choosing an output also does; turning on again tries again.
+9. **If anything fails, send back:** `logs/latest.log` (the lines with "Streamer Mode" and "Spout"), `logs/bsp-spout.log`, a screenshot of the menu, the OBS version and the Spout2 plugin version (OBS › Help › Log Files › Upload Current Log File gives both).
+10. **On the Mac:** the SPOUT2 key stays greyed; the stream window works as before.
+
+**Audit of SU-230** (same day): one fresh read-only review, given the code, the owner's decisions and Spout's source, not the builder's conclusions. It checked the method-table slots against the shipped DLL itself (slot 11 GetFps, 12 GetFrame, 40 IsFrameCountEnabled; the one-slot shift shows again in the receiver half of the table) and found no path that opens the stream window on a Spout failure, and nothing on the server or the network. Eight findings, all checked against the code and Spout's source; all real, all fixed:
+1. The log's "frame count moves again after … ms" always said 0: the stall's start was cleared before its length was read. The length is kept, and tested.
+2. With Spout's frame counting on, a count stuck from the first frame was never seen as a stall: counting was guessed from the count having moved once, a leftover of SU-160's unreliable read. `IsFrameCountEnabled` decides it now.
+3. The card's "Details" line was clipped with "…". It wraps, at most two lines.
+4. The hard-failure timing used the wall clock, which can jump (time sync, waking from sleep). It uses a monotonic clock.
+5. Chat and the card named `logs/bsp-spout.log` even when Spout had quietly given up on the file (a path its narrow string cannot carry, a network folder, a failed call). The file is named only when it is there after Spout's start.
+6. A failure while starting a second time, with the library already loaded, was called "Spout's library could not be loaded". It is a failed call.
+7. The comments and the changelog said a failed GL/DX lock makes Spout refuse frames. In 2.007.018 it answers true and skips the frame; refusals while initialised mean its interop objects are gone. Corrected, and the freeze that cannot be seen with frame counting off is said plainly.
+8. A reason longer than three lines was cut with no sign. It ends in "…" and shows whole on hover. The test gained counts that go back to 0 or wrap, a run initialised then not, the stall's length, and exact steps at 144 fps.

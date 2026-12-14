@@ -36,8 +36,13 @@ import java.util.HexFormat;
  * and loaded through JNA, which Minecraft carries. {@code GetSpout()} gives the Spout object; its methods are called
  * through its method table, using only slots declared before the first overloaded name in {@code SpoutLibrary.h}
  * (0 SetSenderName, 2 ReleaseSender, 4 SendTexture, 6 IsInitialized), whose places do not depend on how the compiler
- * orders overloads, and 11 GetFrame (SU-160: the only name declared again is GetName, at 7 and long after 11, and MSVC gives
- * each overload its own slot in declaration order). The object is kept for the session ({@code Release} is never called), and
+ * orders overloads; then 12 GetFrame and 40 IsFrameCountEnabled, read from the shipped DLL itself (SU-230: its method table
+ * disassembled from {@code GetSpout}). SU-160 called slot 11 as GetFrame, but MSVC put the second {@code GetName} (declared
+ * near the end of the header) beside the first at slot 7, so every later slot moved down one and slot 11 is {@code GetFps},
+ * which returns a double in XMM0 and leaves RAX as it was: the "frame count" read was a fixed leftover value for the whole
+ * session. When its low 32 bits read as a positive number the watch took it for a frame count stuck from the first frame,
+ * remade the sender after 60 sends and gave up after 60 more, the flicker and the switch to the stream window the owner
+ * saw; when negative it never fired, which is why the same setup sometimes worked after a restart. The object is kept for the session ({@code Release} is never called), and
  * so is JNA's {@code NativeLibrary}: JNA holds loaded libraries only weakly and frees one ({@code FreeLibrary}) once it is
  * collected, which would leave the Spout object's method table pointing into freed memory (audit, SU-160). The sender is
  * released when the game shuts down, so no stale "BSP Stream" is left in Spout's list of senders.
@@ -48,15 +53,24 @@ import java.util.HexFormat;
  * the scissor test, rasterizer discard and the colour write mask can turn into a copy of nothing, so for the send those are
  * set to plain values (and put back), and the host framebuffer is bound, as Spout expects.
  *
- * <p>Each send's answer and the sender's frame count go to a {@link SpoutWatch} (SU-160): Spout can skip a frame while
- * saying it sent it, or refuse every frame while still initialised, and OBS then shows the last frame that got through,
- * frozen. After 60 sends with no frame published the sender is made again once; if that does not help, Streamer Mode falls
- * back to the stream window and says why. A sender Spout cannot make at all (refused, not initialised) falls back at once.
+ * <p>Each send's answer, whether the sender is initialised and its frame count go to a {@link SpoutWatch} (SU-160, SU-230):
+ * only hard failures stop Spout (the sender cannot be made, or every frame is refused for {@link SpoutWatch#HARD_MS}, or a
+ * call throws), and
+ * Streamer Mode then turns off with the reason (D992, D993); the sender is never remade behind OBS's back, since OBS's
+ * Spout2 plugin before 1.15 keeps the old shared texture when a sender comes back at the same size, and freezes. Spout's own
+ * log goes to {@code logs/bsp-spout.log} in the game folder (its exported {@code spoututils} functions, called by name), with
+ * the native details (the GL/DX interop lock's error, a failed shared texture) that the reason in the menu sums up.
  */
 final class SpoutOutput {
     static final String SENDER = "BSP Stream";
     static final String VERSION = StreamerRules.SPOUT_VERSION, SHA256 = StreamerRules.SPOUT_SHA256, RESOURCE = StreamerRules.SPOUT_RESOURCE;
-    private static final int SET_SENDER_NAME = 0, RELEASE_SENDER = 2, SEND_TEXTURE = 4, IS_INITIALIZED = 6, GET_FRAME = 11;
+    private static final int SET_SENDER_NAME = 0, RELEASE_SENDER = 2, SEND_TEXTURE = 4, IS_INITIALIZED = 6, GET_FRAME = 12,
+            IS_FRAME_COUNT_ENABLED = 40;
+    /** Spout's log functions, exported by name from the shipped DLL (namespace {@code spoututils}). */
+    private static final String LOG_FILE_FN = "?EnableSpoutLogFile@spoututils@@YAXPEBD_N@Z",
+            LOG_LEVEL_FN = "?SetSpoutLogLevel@spoututils@@YAXW4SpoutLogLevel@1@@Z";
+    /** {@code SPOUT_LOG_NOTICE}: notices, warnings, errors and fatal errors (Spout never writes its verbose level to a file). */
+    private static final int LOG_NOTICE = 2;
     private static final SpoutWatch WATCH = new SpoutWatch();
     private static final ByteBuffer MASK = BufferUtils.createByteBuffer(16);
 
@@ -64,9 +78,13 @@ final class SpoutOutput {
     private static NativeLibrary lib; // kept: JNA frees a collected library
     @Nullable
     private static Pointer spout;
-    private static boolean open;
+    private static boolean open, frameCounting;
     @Nullable
     private static String failure;
+    @Nullable
+    private static SpoutWatch.Reason reason;
+    @Nullable
+    private static Path spoutLog;
 
     private SpoutOutput() {
     }
@@ -76,10 +94,28 @@ final class SpoutOutput {
         return StreamerRules.spoutAvailable(System.getProperty("os.name"), System.getProperty("os.arch"));
     }
 
-    /** Why Spout2 could not start, for the menu and chat; null when it has not failed. */
+    /** What went wrong, for the log (Spout's or Java's own words); null when it has not failed. */
     @Nullable
     static String failure() {
         return failure;
+    }
+
+    /** Where the details are, for the card and chat: Spout's own log only when it was really written. */
+    static String detailsWhere() {
+        return spoutLog == null ? "logs/latest.log" : "logs/" + spoutLog.getFileName() + ", logs/latest.log";
+    }
+
+    /** Why Spout2 could not start or stopped, in plain words for the menu's card and chat (D994). */
+    static String failureWhy() {
+        SpoutWatch.Reason r = reason == null ? SpoutWatch.Reason.CALL_FAILED : reason;
+        String key = "streamer.spout_why." + r.key(); // each reason's line is checked by the GameTest, not check_lang
+        return Tr.t(key);
+    }
+
+    private static boolean fail(SpoutWatch.Reason r, String detail) {
+        reason = r;
+        failure = detail;
+        return false;
     }
 
     /** Starts sending as "BSP Stream"; false (with {@link #failure}) when Spout could not be loaded. */
@@ -87,36 +123,64 @@ final class SpoutOutput {
         if (open) {
             return true;
         }
+        reason = null;
+        failure = null;
         if (!available()) {
-            failure = "not Windows 64-bit";
-            return false;
+            return fail(SpoutWatch.Reason.LIBRARY, "not Windows 64-bit");
         }
+        boolean loading = spout == null; // a throw while loading is the library's; after that it is a call's
         try {
             if (spout == null) {
                 Path dll = extract();
                 lib = NativeLibrary.getInstance(dll.toAbsolutePath().toString());
+                startSpoutLog();
                 spout = lib.getFunction("GetSpout").invokePointer(new Object[0]);
                 if (spout == null) {
-                    failure = "GetSpout gave nothing";
-                    return false;
+                    return fail(SpoutWatch.Reason.LIBRARY, "GetSpout gave nothing");
                 }
             }
             call(SET_SENDER_NAME, Void.class, SENDER);
+            frameCounting = callBool(IS_FRAME_COUNT_ENABLED);
             WATCH.reset();
+            WATCH.counting(frameCounting);
             open = true;
-            failure = null;
-            BSPServerUtilities.LOGGER.info("Streamer Mode: Spout {} loaded; sending as \"{}\"", VERSION, SENDER);
+            BSPServerUtilities.LOGGER.info("Streamer Mode: Spout {} loaded; sending as \"{}\"; Spout's frame counting {}; Spout's own log: {}", VERSION, SENDER,
+                    frameCounting ? "on" : "off (SpoutSettings › Frame count), so only refused frames can be seen", spoutLog == null ? "none" : spoutLog);
             return true;
         } catch (Throwable e) {
-            failure = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
             BSPServerUtilities.LOGGER.error("Streamer Mode: Spout2 could not start", e);
-            return false;
+            return fail(loading ? SpoutWatch.Reason.LIBRARY : SpoutWatch.Reason.CALL_FAILED,
+                    e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()));
         }
     }
 
     /**
-     * Sends this frame's stream picture; false when Spout refused it or stopped publishing frames even after its sender was
-     * made again (Streamer Mode then falls back to the stream window, with {@link #failure} saying why).
+     * Spout's own log, to {@code logs/bsp-spout.log} in the game folder (written again each session), at notice level: what
+     * Spout says about its DirectX device, the GL/DX interop, the shared texture and each lock that fails. Optional: if the
+     * functions are missing, Spout just runs without it.
+     */
+    private static void startSpoutLog() {
+        try {
+            Path file = Minecraft.getInstance().gameDirectory.toPath().resolve("logs").resolve("bsp-spout.log").toAbsolutePath();
+            Files.createDirectories(file.getParent());
+            lib.getFunction(LOG_LEVEL_FN).invoke(Void.class, new Object[]{LOG_NOTICE});
+            Files.deleteIfExists(file);
+            lib.getFunction(LOG_FILE_FN).invoke(Void.class, new Object[]{file.toString(), 0}); // a full path; 0: a new file
+            // Spout writes its header at once, or quietly gives up on the file (a path its narrow string could not
+            // carry, a network folder): only a file that is there is named to the player
+            if (Files.isRegularFile(file)) {
+                spoutLog = file;
+            } else {
+                BSPServerUtilities.LOGGER.warn("Streamer Mode: Spout did not write its own log at {}", file);
+            }
+        } catch (Throwable e) {
+            BSPServerUtilities.LOGGER.warn("Streamer Mode: Spout's own log could not be started: {}", e.toString());
+        }
+    }
+
+    /**
+     * Sends this frame's stream picture; false on a hard failure (D992), with {@link #failureWhy} and {@link #failure}
+     * saying why: Streamer Mode then turns off (D993).
      */
     static boolean send(@Nullable RenderTarget picture) {
         if (!open || picture == null || spout == null) {
@@ -131,44 +195,49 @@ final class SpoutOutput {
             int host = Minecraft.getInstance().getMainRenderTarget().frameBufferId;
             plainState(host);
             boolean accepted = callBool(SEND_TEXTURE, picture.getColorTextureId(), GL11.GL_TEXTURE_2D, picture.width, picture.height, 1, host);
-            if (!accepted && !callBool(IS_INITIALIZED)) { // Spout could not make its sender at all: no use waiting (as before SU-160)
-                failure = "Spout could not make its sender";
-                BSPServerUtilities.LOGGER.warn("Streamer Mode: {}", failure);
-                return false;
-            }
-            long frame = callInt(GET_FRAME);
-            switch (WATCH.record(accepted, frame)) {
+            boolean initialised = accepted || callBool(IS_INITIALIZED);
+            long frame = frameCounting ? callInt(GET_FRAME) : 0;
+            long now = System.nanoTime() / 1_000_000; // monotonic: a clock change must not hurry or hold back a give-up
+            switch (WATCH.record(now, accepted, initialised, frame)) {
                 case OK -> {
                     return true;
                 }
-                case RESTART -> {
-                    BSPServerUtilities.LOGGER.warn("Streamer Mode: Spout published no frame for {} sends (last send {}, frame count {}, initialised {}); making the sender again",
-                            SpoutWatch.STALL, accepted ? "accepted" : "refused", frame, callBool(IS_INITIALIZED));
-                    call(RELEASE_SENDER, Void.class, 0); // clears Spout's failed GL/DX link; the next send makes the sender again
-                    call(SET_SENDER_NAME, Void.class, SENDER); // ReleaseSender forgets the name
+                case STALL_BEGAN -> {
+                    BSPServerUtilities.LOGGER.warn("Streamer Mode: Spout accepted every frame for {} s but its frame count stayed at {}: it skipped the copy "
+                                    + "(its wait for the shared texture timed out, or the GL/DX interop lock or the copy failed; {}). Spout carries on.",
+                            SpoutWatch.STALL_MS / 1000, WATCH.stallFrame(), spoutLog == null ? "Spout's own log is off" : "see " + spoutLog);
+                    return true;
+                }
+                case STALL_ENDED -> {
+                    BSPServerUtilities.LOGGER.info("Streamer Mode: Spout's frame count moves again after {} ms", WATCH.lastStallMs());
                     return true;
                 }
                 default -> {
-                    failure = accepted ? "Spout stopped publishing frames" : "Spout refused the picture";
-                    BSPServerUtilities.LOGGER.warn("Streamer Mode: {} after the sender was made again (frame count {}, initialised {})",
-                            failure, frame, callBool(IS_INITIALIZED));
+                    fail(WATCH.reason(), WATCH.reason() == SpoutWatch.Reason.NO_SENDER
+                            ? "SendTexture refused every frame for " + SpoutWatch.HARD_MS / 1000 + " s and IsInitialized stayed false (the sender was never made)"
+                            : "SendTexture refused every frame for " + SpoutWatch.HARD_MS / 1000 + " s while the sender was initialised (its GL/DX interop objects are gone, as after a failed CreateInterop on a resize)");
+                    BSPServerUtilities.LOGGER.warn("Streamer Mode: {} ({} x {}, frame count {})", failure, picture.width, picture.height, frame);
                     return false;
                 }
             }
+        } catch (Throwable e) {
+            BSPServerUtilities.LOGGER.error("Streamer Mode: a call into Spout failed", e);
+            WATCH.callFailed();
+            return fail(SpoutWatch.Reason.CALL_FAILED, e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()));
         } finally {
             restoreState(state);
             restoreGl(saved);
         }
     }
 
-    /** Sends and frames published since the last call, for the log's minute line: {sends, published}. */
+    /** Sends, frames published and stalls since the last call, for the log's minute line: {sends, published, stalls}. */
     static int[] takeCounts() {
         return WATCH.takeCounts();
     }
 
-    /** Whether Spout's frame count has moved since the sender was opened (false: its frame counting is off). */
+    /** Whether Spout counts frames (SpoutSettings' "Frame count"); off by default, and then only refused frames can be seen. */
     static boolean countsFrames() {
-        return WATCH.countsFrames();
+        return frameCounting;
     }
 
     /** Whether any frame reached OBS since the sender was opened: a failure after that is a stop, not a failed start. */
