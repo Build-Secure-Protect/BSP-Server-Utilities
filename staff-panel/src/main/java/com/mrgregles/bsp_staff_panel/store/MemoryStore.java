@@ -48,7 +48,21 @@ public final class MemoryStore implements PanelStore {
 
     @Override
     public synchronized void update(Account a) {
-        accounts.put(a.id, a.copy());
+        Account c = a.copy(), old = accounts.get(a.id);
+        if (old != null) { // as the database: update never writes the visit (D1021)
+            c.seenAt = old.seenAt;
+            c.visitSince = old.visitSince;
+        }
+        accounts.put(a.id, c);
+    }
+
+    @Override
+    public synchronized void saveVisit(long accountId, long seenAt, long visitSince) {
+        Account a = accounts.get(accountId);
+        if (a != null) {
+            a.seenAt = seenAt;
+            a.visitSince = visitSince;
+        }
     }
 
     @Override
@@ -69,6 +83,16 @@ public final class MemoryStore implements PanelStore {
     @Override
     public synchronized void deleteSessionsOf(long accountId) {
         sessions.values().removeIf(s -> s.accountId() == accountId);
+    }
+
+    @Override
+    public synchronized List<Session> trustedSessionsOf(long accountId) {
+        return sessions.values().stream().filter(s -> s.accountId() == accountId && s.trusted()).toList();
+    }
+
+    @Override
+    public synchronized void touchSession(String token, long atMs) {
+        sessions.computeIfPresent(token, (k, s) -> new Session(s.token(), s.accountId(), s.createdAt(), s.expiresAt(), s.trusted(), s.device(), atMs));
     }
 
     public synchronized int sessionCount() {

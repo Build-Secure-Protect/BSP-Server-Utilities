@@ -505,8 +505,9 @@ public final class PanelServer {
         return null;
     }
 
-    private void setCookie(HttpExchange ex, String token, Account who) {
-        ex.getResponseHeaders().add("Set-Cookie", cookieName(https) + "=" + token + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" + who.session().toSeconds()
+    /** The login cookie, lasting as long as the login: the rank's length, or 30 days on a trusted device (D996). */
+    private void setCookie(HttpExchange ex, String token, long forMs) {
+        ex.getResponseHeaders().add("Set-Cookie", cookieName(https) + "=" + token + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" + forMs / 1000
                 + (https ? "; Secure" : ""));
     }
 
@@ -538,6 +539,8 @@ public final class PanelServer {
             }
             case "/api/me" -> me(ex, id);
             case "/api/staff" -> staffList(ex, id);
+            case "/api/devices" -> devicesGet(ex, id); // SU-233
+            case "/api/staff/news" -> staffNews(ex, id); // D1021
             case "/api/live" -> openLive(ex, id);
             case "/api/chat" -> chatLines(ex, id);
             case "/api/room" -> roomLines(ex, id);
@@ -625,6 +628,8 @@ public final class PanelServer {
             case "/api/alerts/mode", "/api/alerts/window/save", "/api/alerts/window/remove" -> alertsChange(ex, id, path, body); // SU-179
             case "/api/staff/add" -> staffAdd(ex, id, body);
             case "/api/staff/action" -> staffAction(ex, id, body);
+            case "/api/staff/devices" -> staffDevices(ex, id, body); // SU-233
+            case "/api/devices/forget", "/api/devices/forget-all" -> devicesForget(ex, id, path, body);
             case "/api/chat/search" -> chatSearch(ex, id, body);
             case "/api/chat/say" -> chatSay(ex, id, body);
             case "/api/room/say", "/api/room/delete", "/api/messages/send", "/api/messages/read", "/api/messages/delete" -> talk(ex, id, path, body);
@@ -677,14 +682,20 @@ public final class PanelServer {
     // ------------------------------------------------------------------ logging in and setting up
 
     private void login(HttpExchange ex, AccessJwt.Identity id, JsonObject b) throws Exception {
-        Auth.Login l = auth.login(id.email(), str(b, "password"), str(b, "code"));
+        String agent = ex.getRequestHeaders().getFirst("User-Agent"), before = cookie(ex);
+        Auth.Login l = auth.login(id.email(), str(b, "password"), str(b, "code"), bool(b, "trust"), agent == null ? "" : agent, before == null ? "" : before); // D996
         JsonObject o = new JsonObject();
         o.addProperty("outcome", l.outcome().name());
         switch (l.outcome()) {
             case OK -> {
-                setCookie(ex, l.token(), l.account());
+                if (before != null && !before.isEmpty()) { // the login this browser had is replaced (Auth ended it), and its map login with it (audit)
+                    String k = sha256(before) + " ";
+                    mapLogins.keySet().removeIf(x -> x.startsWith(k));
+                }
+                setCookie(ex, l.token(), l.cookieMs());
                 o.addProperty("ok", true);
                 o.addProperty("backupLeft", l.backupLeft());
+                o.addProperty("trusted", l.trusted());
             }
             case ENROL -> {
                 o.addProperty("ok", false);
@@ -768,7 +779,7 @@ public final class PanelServer {
     }
 
     private void done(HttpExchange ex, Auth.Done d) throws IOException {
-        setCookie(ex, d.token(), d.account());
+        setCookie(ex, d.token(), d.account().session().toMillis());
         JsonObject o = ok();
         JsonArray codes = new JsonArray();
         d.backupCodes().forEach(codes::add);
@@ -813,17 +824,131 @@ public final class PanelServer {
         o.addProperty("itemsPower", me.mayEditItems());
         o.addProperty("bankPower", me.mayActOnBank());
         o.addProperty("bountyPower", me.mayActOnBounties());
-        if (me.rank == Rank.OWNER) {
-            JsonArray locks = new JsonArray();
-            for (PanelStore.LogLine l : auth.lockoutsSince(me.previousLoginAt)) {
-                JsonObject x = new JsonObject();
-                x.addProperty("at", l.at());
-                x.addProperty("who", l.who());
-                locks.add(x);
+        json(ex, 200, o);
+    }
+
+    /**
+     * An Owner's gold lines on Staff accounts (D282, D999, D1021): lock-outs and other staff's new trusted devices since
+     * their previous visit. Only drawing Staff accounts asks for them, so only a visit that shows them moves "since"; the
+     * page's own checks of {@code /api/me} (a reconnect) never do (audit).
+     */
+    private void staffNews(HttpExchange ex, AccessJwt.Identity id) throws Exception {
+        Optional<Account> a = owner(ex, id);
+        if (a.isEmpty()) {
+            return;
+        }
+        Account me = a.get();
+        long since = auth.visitSince(me);
+        JsonArray locks = new JsonArray();
+        for (PanelStore.LogLine l : auth.lockoutsSince(since)) {
+            JsonObject x = new JsonObject();
+            x.addProperty("at", l.at());
+            x.addProperty("who", l.who());
+            locks.add(x);
+        }
+        JsonObject o = ok();
+        o.add("lockouts", locks);
+        o.add("trustedNew", trustedNew(since, me.email));
+        json(ex, 200, o);
+    }
+
+    /** Devices trusted since an Owner's previous visit (D999): when, whose (their Minecraft name), and the device. */
+    private JsonArray trustedNew(long sinceMs, String ownEmail) throws Exception {
+        Map<String, String> names = new java.util.HashMap<>();
+        for (Account a : store.accounts()) {
+            names.put(a.email, a.mcName);
+        }
+        JsonArray out = new JsonArray();
+        for (PanelStore.LogLine l : auth.trustedSince(sinceMs)) {
+            if (l.who().equals(ownEmail)) {
+                continue; // the Owner's own trusted logins are not news to them (audit)
             }
-            o.add("lockouts", locks);
+            int open = l.what().indexOf('('), close = l.what().lastIndexOf(')');
+            JsonObject x = new JsonObject();
+            x.addProperty("at", l.at());
+            x.addProperty("who", names.getOrDefault(l.who(), l.who()));
+            x.addProperty("device", open >= 0 && close > open ? l.what().substring(open + 1, close) : "");
+            out.add(x);
+        }
+        return out;
+    }
+
+    private static JsonArray devicesJson(List<Auth.Device> devices) {
+        JsonArray list = new JsonArray();
+        for (Auth.Device d : devices) {
+            JsonObject x = new JsonObject();
+            x.addProperty("id", d.id());
+            x.addProperty("label", d.label());
+            x.addProperty("trustedAt", d.trustedAt());
+            x.addProperty("lastUsedAt", d.lastUsedAt());
+            x.addProperty("until", d.until());
+            x.addProperty("current", d.current());
+            list.add(x);
+        }
+        return list;
+    }
+
+    /** More › Your login (D999): your trusted devices, whether this one is, and when this login ends. */
+    private void devicesGet(HttpExchange ex, AccessJwt.Identity id) throws Exception {
+        Optional<Account> a = session(ex, id);
+        if (a.isEmpty()) {
+            json(ex, 401, refused("Log in again."));
+            return;
+        }
+        String c = cookie(ex);
+        List<Auth.Device> devices = auth.devices(a.get(), c);
+        JsonObject o = ok();
+        o.add("devices", devicesJson(devices));
+        o.addProperty("trusted", devices.stream().anyMatch(Auth.Device::current));
+        o.addProperty("endsAt", auth.endsAt(c));
+        o.addProperty("max", Auth.MAX_TRUSTED);
+        json(ex, 200, o);
+    }
+
+    /** FORGET and FORGET ALL on your own devices; forgetting the one you are on logs you out here. */
+    private void devicesForget(HttpExchange ex, AccessJwt.Identity id, String path, JsonObject b) throws Exception {
+        Optional<Account> a = session(ex, id);
+        if (a.isEmpty()) {
+            json(ex, 401, refused("Log in again."));
+            return;
+        }
+        try {
+            if (path.equals("/api/devices/forget-all")) {
+                auth.forgetAll(a.get());
+            } else {
+                auth.forget(a.get(), str(b, "device"));
+            }
+        } catch (Auth.Refused r) {
+            json(ex, 200, refused(r.getMessage()));
+            return;
+        }
+        JsonObject o = ok();
+        String c = cookie(ex);
+        if (auth.check(c, id.email()).isEmpty()) { // this device was among them
+            String k = sha256(c) + " ";
+            mapLogins.keySet().removeIf(x -> x.startsWith(k));
+            clearCookie(ex);
+            o.addProperty("loggedOut", true);
         }
         json(ex, 200, o);
+    }
+
+    /** An Owner's Trusted devices (N)… on a staff member (D999). */
+    private void staffDevices(HttpExchange ex, AccessJwt.Identity id, JsonObject b) throws Exception {
+        Optional<Account> me = owner(ex, id);
+        if (me.isEmpty()) {
+            return;
+        }
+        try {
+            JsonObject o = ok();
+            o.add("devices", devicesJson(auth.devicesOf(me.get(), b.get("id").getAsLong())));
+            o.addProperty("max", Auth.MAX_TRUSTED);
+            json(ex, 200, o);
+        } catch (Auth.Refused r) {
+            json(ex, 200, refused(r.getMessage()));
+        } catch (RuntimeException bad) {
+            json(ex, 200, refused("No such staff member."));
+        }
     }
 
     private Optional<Account> owner(HttpExchange ex, AccessJwt.Identity id) throws Exception {
@@ -867,6 +992,7 @@ public final class PanelServer {
             o.addProperty("itemsPower", a.itemsPower);
             o.addProperty("bankPower", a.bankPower);
             o.addProperty("bountyPower", a.bountyPower);
+            o.addProperty("trusted", a.id != me.get().id && a.rank != Rank.OWNER ? auth.devices(a, "").size() : 0); // D999: only the staff an Owner looks after
             list.add(o);
         }
         JsonObject o = ok();
@@ -992,6 +1118,8 @@ public final class PanelServer {
                 case "items" -> auth.setItemsPower(me.get(), target, bool(b, "on"));
                 case "bank" -> auth.setBankPower(me.get(), target, bool(b, "on"));
                 case "bounty" -> auth.setBountyPower(me.get(), target, bool(b, "on"));
+                case "forget-device" -> auth.forget(me.get(), target, str(b, "device")); // D999
+                case "forget-devices" -> auth.forgetAll(me.get(), target);
                 default -> {
                     json(ex, 200, refused("Not an action the panel knows."));
                     return;

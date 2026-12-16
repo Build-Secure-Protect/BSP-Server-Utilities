@@ -10,8 +10,15 @@ import java.util.Optional;
  * tests. Tokens are stored only as fingerprints.
  */
 public interface PanelStore {
-    /** A login: the fingerprint of its token, whose it is, and until when. */
-    record Session(String token, long accountId, long createdAt, long expiresAt) {
+    /**
+     * A login: the fingerprint of its token, whose it is, and until when. A trusted one (D996 to D999) also keeps the
+     * device's label from its browser and when it was last used (written at most once an hour).
+     */
+    record Session(String token, long accountId, long createdAt, long expiresAt, boolean trusted, String device, long lastUsedAt) {
+        /** An ordinary login. */
+        public Session(String token, long accountId, long createdAt, long expiresAt) {
+            this(token, accountId, createdAt, expiresAt, false, "", createdAt);
+        }
     }
 
     /**
@@ -41,6 +48,9 @@ public interface PanelStore {
 
     void update(Account a) throws Exception;
 
+    /** An Owner's visit (D1021): only these two fields, so no other change to the account is written over. */
+    void saveVisit(long accountId, long seenAt, long visitSince) throws Exception;
+
     void saveSession(Session s) throws Exception;
 
     Optional<Session> session(String token) throws Exception;
@@ -48,6 +58,12 @@ public interface PanelStore {
     void deleteSession(String token) throws Exception;
 
     void deleteSessionsOf(long accountId) throws Exception;
+
+    /** An account's trusted logins, run out or not (D998, D999). */
+    List<Session> trustedSessionsOf(long accountId) throws Exception;
+
+    /** Notes when a trusted login was last used. */
+    void touchSession(String token, long atMs) throws Exception;
 
     void saveLink(Link l) throws Exception;
 

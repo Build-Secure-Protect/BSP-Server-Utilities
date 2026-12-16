@@ -103,6 +103,7 @@ async function more(main) {
     location.href = "/login";
   });
   i.appendChild(out); mine.appendChild(i); main.appendChild(mine);
+  const devices = el("div", "devbox"); main.appendChild(devices); myDevices(devices); // trusted devices (SU-233, D999)
   // what does not fit in the tabs (the More list of the refined page); a rank's locked items stay, dimmed with the rank (D278)
   const menu = el("div", "list");
   const b = el("button", "item menuitem" + (me.rank === "MODERATOR" ? " locked-item" : "")); b.type = "button";
@@ -180,10 +181,7 @@ async function more(main) {
   menu.appendChild(lt); main.appendChild(menu);
   if (me.rank !== "OWNER") return;
   main.appendChild(el("h2", null, "Staff accounts"));
-  if (me.lockouts && me.lockouts.length) {
-    const who = me.lockouts.map((l) => l.who + " at " + new Date(l.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
-    main.appendChild(el("div", "gold", me.lockouts.length + (me.lockouts.length === 1 ? " lock-out" : " lock-outs") + " since your last visit: " + who.join(", ") + "."));
-  }
+  const news = el("div", "devbox"); main.appendChild(news); staffNews(news); // the gold lines (D282, D999, D1021)
   const area = el("div"); main.appendChild(area);
   await staffAccounts(area);
 }
@@ -210,16 +208,23 @@ async function staffAccounts(area) {
   ["Name", "Rank", "Email", "Status", "Last login", ""].forEach((h) => head.appendChild(el("th", null, h)));
   table.appendChild(head);
   const list = el("div", "list stafflist");
+  const wide = window.matchMedia("(min-width: 900px)").matches; // the table on a computer, the list on a phone (panel.css)
   r.staff.forEach((s, at) => {
     const [st, cls] = status(s, r.now);
     const last = s.lastLogin ? new Date(s.lastLogin).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "never";
     const tr = el("tr");
     const nmc = el("td", "nm"); const nmw = el("span", "stname"); nmw.appendChild(staffFace(s.mcName, 20)); nmw.appendChild(el("span", null, s.mcName)); nmc.appendChild(nmw); tr.appendChild(nmc); // D291: name and face
     const rk = el("td"); rk.appendChild(el("span", "rk " + s.rank, s.rankLabel)); if (s.itemsPower) rk.appendChild(el("span", "pw", "ITEMS")); if (s.bankPower) rk.appendChild(el("span", "pw", "BANK")); if (s.bountyPower) rk.appendChild(el("span", "pw", "BOUNTY")); tr.appendChild(rk);
-    tr.appendChild(el("td", "mu", s.email)); tr.appendChild(el("td", cls, st)); tr.appendChild(el("td", "mu", last));
+    const stc = el("td", cls, st); if (s.trusted) stc.appendChild(trustedCount(s.trusted));
+    tr.appendChild(el("td", "mu", s.email)); tr.appendChild(stc); tr.appendChild(el("td", "mu", last));
     const m = el("td"); m.appendChild(menu(s, area)); tr.appendChild(m); table.appendChild(tr);
+    if (devicesOpenFor === s.id && wide) { // the list under the row (D999, set CA), on a computer
+      const tr2 = el("tr", "trow"); const td = el("td"); td.colSpan = 6; td.appendChild(staffDevicesPanel(s, area)); tr2.appendChild(td); table.appendChild(tr2);
+    }
     const it = el("div", "item"); const g = el("div", "grow"); const n = el("div", "nm", s.mcName + " "); n.appendChild(el("span", "rk " + s.rank, s.rankLabel)); if (s.itemsPower) n.appendChild(el("span", "pw", "ITEMS")); if (s.bankPower) n.appendChild(el("span", "pw", "BANK")); if (s.bountyPower) n.appendChild(el("span", "pw", "BOUNTY"));
-    g.appendChild(n); g.appendChild(el("div", "sub", s.email)); g.appendChild(el("div", "sub " + cls, st)); it.appendChild(g); it.appendChild(menu(s, area, r.staff.length > 3 && at >= r.staff.length - 2)); list.appendChild(it);
+    const sts = el("div", "sub " + cls, st); if (s.trusted) sts.appendChild(trustedCount(s.trusted));
+    g.appendChild(n); g.appendChild(el("div", "sub", s.email)); g.appendChild(sts); it.appendChild(g); it.appendChild(menu(s, area, r.staff.length > 3 && at >= r.staff.length - 2)); list.appendChild(it);
+    if (devicesOpenFor === s.id && !wide) { const w = el("div", "item trowp"); w.appendChild(staffDevicesPanel(s, area)); list.appendChild(w); }
   });
   area.appendChild(table); area.appendChild(list);
   area.appendChild(el("div", "note", "Owners are added and reset from the panel's console. Every change here is written to the panel's log."));
@@ -241,9 +246,14 @@ function menu(s, area, up) {
   if (s.rank === "MODERATOR") acts.push([s.itemsPower ? "May add and remove items ✓ (tap to take back)" : "May add and remove items", "items"]); // D335, D363
   if (s.rank === "MODERATOR") acts.push([s.bankPower ? "May refund and cancel ✓ (tap to take back)" : "May refund and cancel (bank & market)", "bank"]); // D504
   if (s.rank === "MODERATOR") acts.push([s.bountyPower ? "May add and remove bounties ✓ (tap to take back)" : "May add and remove bounties", "bounty"]); // D527
+  if (s.trusted) acts.push(["Trusted devices (" + s.trusted + ")…", "devices"]); // D999: opens the list under the row, one press
   acts.push(["Reset authenticator", "reset-code"], ["Reset whole login", "reset-login"], ["Remove", "remove", 1]);
   acts.forEach(([label, action, danger]) => {
     const x = el("button", danger ? "danger" : "", label); x.type = "button";
+    if (action === "devices") {
+      x.addEventListener("click", () => { devicesOpenFor = s.id; staffAccounts(area); });
+      pop.appendChild(x); return;
+    }
     let armed = 0;
     x.addEventListener("click", async () => {
       if (busy) return;
@@ -259,6 +269,103 @@ function menu(s, area, up) {
   });
   b.addEventListener("click", () => pop.classList.toggle("hidden"));
   box.appendChild(b); box.appendChild(pop); return box;
+}
+
+// ---------------------------------------------------------------- trusted devices (SU-233; D996 to D999, set CA)
+let devicesOpenFor = null; // the staff member whose trusted devices are open under their row
+const DEVICE_SVG = {
+  phone: '<svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>',
+  tablet: '<svg viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M11 18h2"/></svg>',
+  computer: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg>',
+};
+const devDay = (t) => new Date(t).toLocaleDateString([], { day: "numeric", month: "short" });
+const devClock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function trustedCount(n) { return el("span", "tdc", " · " + n + (n === 1 ? " trusted device" : " trusted devices")); }
+
+// FORGET and FORGET ALL: a second press within 3 s, the key reading "Sure?" in between
+function twoPress(b, plain, go) {
+  let armed = 0, timer = 0;
+  const rest = () => { clearTimeout(timer); armed = 0; b.textContent = plain; b.className = "btn sm forget"; };
+  b.addEventListener("click", async () => {
+    if (b.disabled) return;
+    if (Date.now() - armed > 3000) { // the first press: Sure? for 3 s, its own timer (an older one never undoes a newer arming, audit)
+      clearTimeout(timer); armed = Date.now(); b.textContent = "Sure?"; b.className = "btn sm forget sure";
+      timer = setTimeout(() => { if (b.isConnected && !b.disabled) rest(); }, 3030);
+      return;
+    }
+    clearTimeout(timer); b.disabled = true;
+    await go();
+    b.disabled = false; rest();
+  });
+}
+
+function deviceRow(d, withTime, forget) {
+  const it = el("div", "item");
+  const ic = el("span", "dev"); ic.innerHTML = DEVICE_SVG[/iPhone|Android/.test(d.label) ? "phone" : /iPad/.test(d.label) ? "tablet" : "computer"]; it.appendChild(ic);
+  const g = el("div", "grow"); const n = el("div", "nm", d.label); if (d.current) n.appendChild(el("span", "here", "this device")); g.appendChild(n);
+  const used = d.current || Date.now() - d.lastUsedAt < 3600000 ? "used now" : "used " + devDay(d.lastUsedAt);
+  g.appendChild(el("div", "sub subwrap", "Trusted " + devDay(d.trustedAt) + (withTime ? ", " + devClock(d.trustedAt) : "") + " · " + used + " · until " + devDay(d.until)));
+  it.appendChild(g);
+  const b = el("button", "btn sm forget", "Forget"); b.type = "button"; twoPress(b, "Forget", forget); it.appendChild(b);
+  return it;
+}
+
+// More › Your login: your trusted devices; forgetting the one you are on logs you out here
+async function myDevices(box) {
+  const r = await call("/api/devices");
+  box.textContent = "";
+  if (!r.ok) { box.appendChild(el("div", "err", r.message)); return; }
+  const done = (x) => { if (!x.ok) { alert(x.message); return; } if (x.loggedOut) { location.href = "/login"; return; } myDevices(box); };
+  if (!r.devices.length) {
+    box.appendChild(el("div", "sect", "TRUSTED DEVICES"));
+    box.appendChild(el("div", "note", "No trusted devices. Tick \"Trust this device for 30 days\" when you log in on a phone or computer that is yours."));
+    return;
+  }
+  box.appendChild(el("div", "sect", "TRUSTED DEVICES · " + r.devices.length + " OF " + r.max));
+  const list = el("div", "list");
+  r.devices.forEach((d) => list.appendChild(deviceRow(d, false, async () => done(await call("/api/devices/forget", { device: d.id }, true)))));
+  box.appendChild(list);
+  const row = el("div", "actions"); const all = el("button", "btn sm forget", "Forget all"); all.type = "button";
+  twoPress(all, "Forget all", async () => done(await call("/api/devices/forget-all", {}, true)));
+  row.appendChild(all); box.appendChild(row);
+  box.appendChild(el("div", "note", r.trusted ? "A trusted device stays logged in for 30 days from its login, then asks for your password and a code again."
+    : "This device isn't trusted: your login here ends on " + devDay(r.endsAt) + " at " + devClock(r.endsAt) + ". To trust it, log out and tick \"Trust this device for 30 days\" when you log in."));
+}
+
+// Staff accounts' gold lines: lock-outs and other staff's new trusted devices since your previous visit (D1021)
+async function staffNews(box) {
+  const r = await call("/api/staff/news");
+  if (!r.ok) return; // the lines are news, not the page: Staff accounts below says if the panel cannot be reached
+  if (r.lockouts.length) {
+    const who = r.lockouts.map((l) => l.who + " at " + devClock(l.at));
+    box.appendChild(el("div", "gold", r.lockouts.length + (r.lockouts.length === 1 ? " lock-out" : " lock-outs") + " since your last visit: " + who.join(", ") + "."));
+  }
+  if (r.trustedNew.length) { // D999: as lock-outs are shown
+    const n = r.trustedNew.length, which = r.trustedNew.map((t) => t.who + " (" + t.device + ") on " + devDay(t.at) + " at " + devClock(t.at));
+    box.appendChild(el("div", "gold", n + (n === 1 ? " device" : " devices") + " trusted since your last visit: " + which.join(", ") + "."));
+  }
+}
+
+// Staff accounts › Trusted devices (N)…: an Owner's view of one staff member's devices
+function staffDevicesPanel(s, area) {
+  const box = el("div", "tbox");
+  const head = el("div", "sect"); const title = el("span", null, (s.mcName + "'s trusted devices").toUpperCase()); head.appendChild(title);
+  const close = el("button", "btn sm ghost", "Close"); close.type = "button"; close.addEventListener("click", () => { devicesOpenFor = null; staffAccounts(area); });
+  head.appendChild(close); box.appendChild(head);
+  const after = (x) => { if (!x.ok) { alert(x.message); return; } staffAccounts(area); };
+  (async () => {
+    const r = await call("/api/staff/devices", { id: s.id });
+    if (!r.ok) { box.appendChild(el("div", "err", r.message)); return; }
+    title.textContent = (s.mcName + "'s trusted devices · " + r.devices.length + " of " + r.max).toUpperCase();
+    if (!r.devices.length) { box.appendChild(el("div", "note", "No trusted devices.")); return; }
+    const list = el("div", "list");
+    r.devices.forEach((d) => list.appendChild(deviceRow(d, true, async () => after(await call("/api/staff/action", { id: s.id, action: "forget-device", device: d.id }, true)))));
+    box.appendChild(list);
+    const row = el("div", "actions"); const all = el("button", "btn sm forget", "Forget all"); all.type = "button";
+    twoPress(all, "Forget all", async () => after(await call("/api/staff/action", { id: s.id, action: "forget-devices" }, true)));
+    row.appendChild(all); box.appendChild(row);
+  })();
+  return box;
 }
 
 function addForm(area) {
@@ -298,7 +405,8 @@ async function render() {
   ChatView.unmount(main); StaffView.unmount(main); MapView.unmount(main); Totems.unmount(main); Worlds.unmount(main); ShopsTab.unmount(main); KitsTab.unmount(main); ArenasView.unmount(main); main.textContent = "";
   main.classList.toggle("chatmain", tab === "Chat");
   main.classList.toggle("staffmain", tab === "Staff");
-  if (tab !== "More") moreView = "home";
+  main.classList.toggle("moremain", tab === "More" && moreView === "home"); // More's own page: its lists keep their height and the page scrolls (SU-233)
+  if (tab !== "More") { moreView = "home"; devicesOpenFor = null; } // a staff member's open device list closes with the tab (audit)
   placeChat();
   nav();
   AlertsView.banner(); // the alert strip above every tab (SU-168)

@@ -82,7 +82,7 @@ You need these files. They are already built on your Mac:
 | `bsp-core-1.19.2.jar` (**not** the `-slim` one: it has no database driver) | `Github/BSP-Core/build/libs/` | every game server's `mods/`, and the modpack |
 | `bsp-inventorysync-0.8.1.jar` | `Github/BSP-InventorySync/build/libs/` | every game server's `mods/`, and the modpack |
 | `bsp-teleport-3.9.0.jar` | `Github/BSP-Teleport/build/libs/` | every game server's `mods/` |
-| `bsp-staff-panel-0.7.0.jar` | `Github/BSP-Server Utilities/staff-panel/build/libs/` | the panel's own server (part 6) |
+| `bsp-staff-panel-0.16.0.jar` | `Github/BSP-Server Utilities/staff-panel/build/libs/` | the panel's own server (part 6) |
 
 1. **The players' modpack.** A player can join only when their game's BSP-Server Utilities and BSP-Core speak the
    same network protocol as the server, exactly: BSP-Server Utilities 0.19.0 and newer speak protocol 11 (0.17.0 to 0.18.x: 10; 0.15.0 to 0.16.x: 9; 0.12.0 to 0.14.x: 8), BSP-Core
@@ -277,7 +277,7 @@ to make themselves Owner of the panel.
    - **Create Server**. Wait until its install finishes (the server page shows it).
    - **Subusers**: none on this server, ever. Whoever can read its files or console can read its keys. And no staff
      member is ever a Pterodactyl admin: every admin can read every server's files, this one's keys included.
-4. **Upload the jar.** The server's page (not the admin area) › **Files** › **Upload**: `bsp-staff-panel-0.7.0.jar`.
+4. **Upload the jar.** The server's page (not the admin area) › **Files** › **Upload**: `bsp-staff-panel-0.16.0.jar`.
    Then on the uploaded file, the **⋯** menu › **Rename** to `bsp-staff-panel.jar` (one fixed name, so a later
    update is only a new file with the same name).
 5. **First start.** **Console** › **Start**. It prints a few lines and stops by itself with
@@ -371,7 +371,10 @@ Do this **before** the tunnel (part 9), so the address is never open to anyone. 
    identity provider › One-time PIN** › **Save**. Staff then type their email and get a code from
    `noreply@notify.cloudflare.com`, valid 10 minutes. (New Cloudflare accounts no longer add this by themselves.)
 3. **Who may come in: a policy.** **Zero Trust › Access controls › Policies › Add a policy**:
-   - **Policy name** `BSP staff`, **Action** **Allow**, **Session duration** `1 week`.
+   - **Policy name** `BSP staff`, **Action** **Allow**, **Session duration** `1 month`. This is how often Cloudflare
+     asks for its emailed code. The panel's own login comes after it: 48 hours or 7 days by rank, or 30 days on a
+     device the staff member trusts. So on a trusted device each asks about once a month, not always on the same day:
+     the two run on separate clocks.
    - **Add include** (or **Include**) › selector **Emails** › type every staff email (yours too), one per entry.
    - **Save**. Adding a staff member later: come back here and add their email.
    **If you already use Zero Trust for other addresses** (an admin tool, Grafana...): never add staff emails to a
@@ -386,8 +389,11 @@ Do this **before** the tunnel (part 9), so the address is never open to anyone. 
    - **Add public hostname**: **Subdomain** `staff`, **Domain** `buildsecureprotect.com` (from the drop-down), no path.
    - **Access policies**: select `BSP staff`.
    - **Login methods**: tick **One-time PIN** only (untick anything you do not use).
-   - **Session Duration** `1 week`.
+   - **Session Duration** `1 month`, as the policy's.
    - **Create** (or **Save**). Anything not allowed is refused.
+   **Set up earlier, with `1 week`?** Open the policy `BSP staff` (**Access controls › Policies**) and
+   the application (**Access controls › Applications** › `BSP Staff Panel` › **Edit**), set **Session duration** to
+   `1 month` in both, and **Save** each. Staff already signed in keep their week; the next sign-in lasts a month.
 5. **The two values the panel needs.**
    - The **team domain**, like `bsp-staff.cloudflareaccess.com` (step 1).
    - The **Application Audience (AUD) Tag**: **Access controls › Applications** › on `BSP Staff Panel` **Edit** (or
@@ -473,6 +479,11 @@ Cloudflare and passes the address's visitors to the panel. Nothing comes in thro
    Everyone sees those pages. In a Moderator's **⋯** menu an Owner can give one they trust any of three powers:
    "May add and remove items", "May refund and cancel (bank & market)" and "May add and remove bounties". A Moderator
    with any of them has logins that last 48 hours, as Admins' do, and a change of rank ends the powers.
+   On their own phone or computer, anyone can tick **Trust this device for 30 days** when logging in: that login
+   then lasts 30 days, whatever the rank. Each person can have 3 trusted devices at most. They see and forget theirs on
+   **More › Your login**. An Owner sees and forgets those of the staff they look after (not their own, which are on
+   their own More tab, nor another Owner's) through that person's **⋯** › **Trusted devices**. Logging out ends the
+   trust on that device; any reset, change of rank or power, and **Remove** forget them all.
 4. Someone leaves the team: their **⋯** › **Remove** on the panel, and take their email out of the Access policy
    (then **Revoke existing tokens**, as in **Running it**, if they should be out at once).
 
@@ -638,6 +649,9 @@ Cloudflare and passes the address's visitors to the panel. Nothing comes in thro
   Mod 0.29.0 also puts the server's address in its snapshot (Pterodactyl's `SERVER_IP` and `SERVER_PORT`), so server
   alerts can check its port without an `ALERT_SERVERS` entry. A server whose allocation is 0.0.0.0 or 127.0.0.1 sends
   none: keep it in `ALERT_SERVERS`, which always wins. Panel 0.13.0 also has 0.12.0's times without alerts.
+- **Updating to panel 0.16.0 (trusted devices).** Nothing new on the game servers, no new grant and no new variable:
+  the panel adds columns to its own tables `panel_sessions` and `panel_staff` in `bsp_panel` when it starts. Update the
+  panel as above, then raise Cloudflare's session to `1 month` (part 8, "Set up earlier, with `1 week`?").
 - **Times without alert emails.** On WORLDS, Admins and Owners add RESTART WINDOWS (for the scheduled restarts: the
   servers, the days, from and to in UK time), switch to MAINTENANCE (no alerts for 6 hours, then on again by itself
   with an email) or PAUSED (no alerts until someone presses RESUME ALERTS; asks first; emails when paused and resumed).

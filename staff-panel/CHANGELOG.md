@@ -1,5 +1,23 @@
 # BSP staff web panel: changelog
 
+## [0.16.0] - 2026-12-16
+
+Trusted devices (SU-231 to SU-234). Works with BSP-Server Utilities 0.30.0 or 0.31.x on the game servers: nothing on them changed. At its first start the panel adds columns to its own tables `panel_sessions` and `panel_staff`; an older panel still works with them.
+
+### Added
+- Trusted devices, the rule and its records (SU-231; D996 to D999). A login made with "Trust this device for 30 days" lasts 30 days from that login for every rank, and using the device never lengthens it; untrusted logins keep 48 hours (Owners, Admins, Moderators with a power) or 7 days (Moderators). Each staff member keeps at most three trusted devices: a fourth forgets the one used longest ago. A trusted device is named from its browser ("Safari on iPhone") and keeps when it was trusted, last used (written at most once an hour) and until when. Its owner can forget one or all of them, the one they are on included; an Owner can do the same for the staff they look after. Logging out ends the trusted login on that device; a reset of the login or the authenticator, a change of rank or power, and a removal end all of them, as they end the others. A trusted login is still bound to the Cloudflare identity that made it. The panel's log says when a device is trusted or forgotten; Owners can be shown the devices trusted since their last visit.
+- The login page's "Trust this device for 30 days" tick box (SU-233; D1001, D1020, set CA). It's unticked each time; ticked, it says the date the login would end. A trusted login's cookie lasts 30 days. A page from before that sends no tick logs in untrusted.
+- More › Your login lists your trusted devices: TRUSTED DEVICES · N OF 3, newest first, the one you're on marked "this device", when each was trusted, last used and runs out. Each has FORGET and the list has FORGET ALL, each a second press within 3 seconds ("Sure?"). Forgetting the device you're on logs you out there. On a device that isn't trusted, a line says when its login ends and how to trust it; with none trusted, one line says how.
+- Staff accounts, for Owners: a gold line names the devices other staff trusted since your last visit, with the day and time, as lock-outs are shown. The Status column adds "N trusted devices". The ⋯ menu has Trusted devices (N)…, which opens that staff member's list under their row, with FORGET, FORGET ALL and CLOSE.
+- `panel_sessions` gains the columns `trusted`, `device` and `last_used`, added to an existing table at start.
+- A login from a browser that already had one ends the earlier one, so a second tab's login never leaves an extra trusted device behind.
+- Owners' "since your last visit" (the lock-outs line and the trusted devices line on Staff accounts) counts from the end of your previous visit to Staff accounts, a visit being new after an hour away, instead of from your previous login, which on a trusted device can be 30 days back (D1021). Only drawing Staff accounts moves it, so lines are never used up by a page that doesn't show them. `panel_staff` gains `seen_at` and `visit_since`.
+- The Status column's "N trusted devices" is shown only for the staff an Owner looks after, not their own row or another Owner's.
+- The setup guide sets Cloudflare Access's session to 1 month (part 8), says how to change one set up with 1 week, explains trusted devices for staff (part 12), names the 0.16.0 jar, and has "Updating to panel 0.16.0" under Running it (SU-234; D1000).
+
+### Fixed
+- More on a computer: in a window shorter than the page, the "Your login" card and the More list were squeezed to fit, cutting off most of the list (Graves, Bans, Items and those after them). They keep their height and the page scrolls.
+
 ## [0.15.0] - 2026-12-13
 
 The KITS item browser in ARENAS › RAID KITS and GIVE BACK (SU-197). Works with BSP-Server Utilities 0.30.0 or 0.31.0 on the game servers: they already take an item's data, a raid kit's icon and data on GIVE BACK, so nothing on them changed for it.

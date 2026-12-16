@@ -79,7 +79,15 @@ public final class JdbcStore implements PanelStore {
                     + " backup TEXT NOT NULL, failed INT NOT NULL, locked_until BIGINT NOT NULL, created_at BIGINT NOT NULL, created_by VARCHAR(254) NOT NULL,"
                     + " last_login BIGINT NOT NULL, previous_login BIGINT NOT NULL, active BOOLEAN NOT NULL, items_power BOOLEAN NOT NULL DEFAULT FALSE,"
                     + " bank_power BOOLEAN NOT NULL DEFAULT FALSE, bounty_power BOOLEAN NOT NULL DEFAULT FALSE,"
+                    + " seen_at BIGINT NOT NULL DEFAULT 0, visit_since BIGINT NOT NULL DEFAULT 0,"
                     + " UNIQUE KEY email (email)) DEFAULT CHARSET=utf8mb4");
+            try (ResultSet rs = st.executeQuery("SHOW COLUMNS FROM " + prefix + "panel_staff LIKE 'seen_at'")) {
+                if (!rs.next()) { // a table from before Owners' visits (D1021)
+                    try (Statement add = conn().createStatement()) {
+                        add.executeUpdate("ALTER TABLE " + prefix + "panel_staff ADD COLUMN seen_at BIGINT NOT NULL DEFAULT 0, ADD COLUMN visit_since BIGINT NOT NULL DEFAULT 0");
+                    }
+                }
+            }
             try (ResultSet rs = st.executeQuery("SHOW COLUMNS FROM " + prefix + "panel_staff LIKE 'items_power'")) {
                 if (!rs.next()) { // a table from the panel's 0.1.0 (SU-40)
                     try (Statement add = conn().createStatement()) {
@@ -102,7 +110,16 @@ public final class JdbcStore implements PanelStore {
                 }
             }
             st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "panel_sessions (token CHAR(64) NOT NULL PRIMARY KEY, staff BIGINT NOT NULL,"
-                    + " created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, KEY staff (staff)) DEFAULT CHARSET=utf8mb4");
+                    + " created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, trusted BOOLEAN NOT NULL DEFAULT FALSE,"
+                    + " device VARCHAR(64) NOT NULL DEFAULT '', last_used BIGINT NOT NULL DEFAULT 0, KEY staff (staff)) DEFAULT CHARSET=utf8mb4");
+            try (ResultSet rs = st.executeQuery("SHOW COLUMNS FROM " + prefix + "panel_sessions LIKE 'trusted'")) {
+                if (!rs.next()) { // a table from before trusted devices (D996)
+                    try (Statement add = conn().createStatement()) {
+                        add.executeUpdate("ALTER TABLE " + prefix + "panel_sessions ADD COLUMN trusted BOOLEAN NOT NULL DEFAULT FALSE,"
+                                + " ADD COLUMN device VARCHAR(64) NOT NULL DEFAULT '', ADD COLUMN last_used BIGINT NOT NULL DEFAULT 0");
+                    }
+                }
+            }
             st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "panel_links (token CHAR(64) NOT NULL PRIMARY KEY, staff BIGINT NOT NULL,"
                     + " kind VARCHAR(8) NOT NULL, expires_at BIGINT NOT NULL, KEY staff (staff)) DEFAULT CHARSET=utf8mb4");
             st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "panel_log (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, at_ms BIGINT NOT NULL,"
@@ -145,7 +162,7 @@ public final class JdbcStore implements PanelStore {
         }
     }
 
-    private static final String COLS = "id, email, mc_name, rnk, password, totp, totp_step, backup, failed, locked_until, created_at, created_by, last_login, previous_login, active, items_power, bank_power, bounty_power";
+    private static final String COLS = "id, email, mc_name, rnk, password, totp, totp_step, backup, failed, locked_until, created_at, created_by, last_login, previous_login, active, items_power, bank_power, bounty_power, seen_at, visit_since";
 
     private static Account read(ResultSet rs) throws SQLException {
         Account a = new Account();
@@ -168,6 +185,8 @@ public final class JdbcStore implements PanelStore {
         a.itemsPower = rs.getBoolean(16);
         a.bankPower = rs.getBoolean(17);
         a.bountyPower = rs.getBoolean(18);
+        a.seenAt = rs.getLong(19);
+        a.visitSince = rs.getLong(20);
         return a;
     }
 
@@ -248,22 +267,65 @@ public final class JdbcStore implements PanelStore {
     }
 
     @Override
+    public synchronized void saveVisit(long accountId, long seenAt, long visitSince) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("UPDATE " + prefix + "panel_staff SET seen_at = ?, visit_since = ? WHERE id = ?")) {
+            ps.setLong(1, seenAt);
+            ps.setLong(2, visitSince);
+            ps.setLong(3, accountId);
+            ps.executeUpdate();
+        }
+    }
+
+    @Override
     public synchronized void saveSession(Session s) throws SQLException {
-        try (PreparedStatement ps = conn().prepareStatement("INSERT INTO " + prefix + "panel_sessions (token, staff, created_at, expires_at) VALUES (?, ?, ?, ?)")) {
+        try (PreparedStatement ps = conn().prepareStatement("INSERT INTO " + prefix + "panel_sessions (token, staff, created_at, expires_at, trusted, device, last_used)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?)")) {
             ps.setString(1, s.token());
             ps.setLong(2, s.accountId());
             ps.setLong(3, s.createdAt());
             ps.setLong(4, s.expiresAt());
+            ps.setBoolean(5, s.trusted());
+            ps.setString(6, s.device());
+            ps.setLong(7, s.lastUsedAt());
+            ps.executeUpdate();
+        }
+    }
+
+    private static final String SESSION_COLUMNS = "token, staff, created_at, expires_at, trusted, device, last_used";
+
+    private static Session session(ResultSet rs) throws SQLException {
+        return new Session(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getBoolean(5), rs.getString(6), rs.getLong(7));
+    }
+
+    @Override
+    public synchronized List<Session> trustedSessionsOf(long accountId) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("SELECT " + SESSION_COLUMNS + " FROM " + prefix + "panel_sessions WHERE staff = ? AND trusted = TRUE")) {
+            ps.setLong(1, accountId);
+            try (ResultSet rs = ps.executeQuery()) {
+                List<Session> out = new ArrayList<>();
+                while (rs.next()) {
+                    out.add(session(rs));
+                }
+                return out;
+            }
+        }
+    }
+
+    @Override
+    public synchronized void touchSession(String token, long atMs) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("UPDATE " + prefix + "panel_sessions SET last_used = ? WHERE token = ?")) {
+            ps.setLong(1, atMs);
+            ps.setString(2, token);
             ps.executeUpdate();
         }
     }
 
     @Override
     public synchronized Optional<Session> session(String token) throws SQLException {
-        try (PreparedStatement ps = conn().prepareStatement("SELECT token, staff, created_at, expires_at FROM " + prefix + "panel_sessions WHERE token = ?")) {
+        try (PreparedStatement ps = conn().prepareStatement("SELECT " + SESSION_COLUMNS + " FROM " + prefix + "panel_sessions WHERE token = ?")) {
             ps.setString(1, token);
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? Optional.of(new Session(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4))) : Optional.empty();
+                return rs.next() ? Optional.of(session(rs)) : Optional.empty();
             }
         }
     }

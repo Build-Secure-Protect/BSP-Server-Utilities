@@ -42,6 +42,8 @@ input.code { font-family: var(--mono); letter-spacing: 4px; }
 .codes li::before { content: counter(c) "."; color: var(--dim); width: 22px; text-align: right; }
 .tick { flex-direction: row; align-items: center; gap: 10px; font-size: 13.5px; color: var(--tx); }
 .tick input { width: 18px; height: 18px; accent-color: var(--teal); }
+.tick.trust { align-items: flex-start; } .tick.trust input { flex: none; margin: 1px 0 0; }
+.tick .t2 { display: block; font-size: 12px; color: var(--mu); margin-top: 3px; line-height: 1.45; }
 .row2 { display: flex; gap: 8px; } .row2 > * { flex: 1; }
 .actions { display: flex; justify-content: flex-end; margin-bottom: 10px; }
 
@@ -1679,3 +1681,20 @@ input.aein:disabled, select.aein:disabled { opacity: .6; }
   .rkgb > .shbrowser { width: 330px; position: static; max-height: 440px; }
   .rkgbright { flex: 1; }
 }
+
+/* trusted devices (SU-233; D996 to D999, set CA) */
+.devbox { display: flex; flex-direction: column; gap: 12px; }
+main.moremain > * { flex-shrink: 0; } /* on a computer main scrolls: More's lists were squeezed to fit a short window */
+.devbox:empty { display: none; }
+.dev { width: 30px; height: 30px; border-radius: 8px; background: #20242d; display: grid; place-items: center; flex: none; }
+.dev svg { width: 17px; height: 17px; stroke: var(--soft); fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.here { font-size: 10px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: #19d3b022; color: var(--teal); border: 1px solid #19d3b055; margin-left: 6px; }
+.sub.subwrap { white-space: normal; }
+.btn.forget { background: transparent; color: var(--coral); border: 1px solid #5a2a2a; } /* outlined until its second press */
+.btn.forget.sure { background: var(--coral); color: #1a0d0b; border: 0; } /* FORGET's second press (set CA); other SURE? keys stay gold */
+.tdc { color: var(--teal); }
+.tbox { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.tbox .actions { margin-bottom: 0; }
+.trow td { background: #161920; padding: 12px 14px 14px 44px; }
+.tbox .list { max-width: 760px; }
+.trowp { background: #161920; }

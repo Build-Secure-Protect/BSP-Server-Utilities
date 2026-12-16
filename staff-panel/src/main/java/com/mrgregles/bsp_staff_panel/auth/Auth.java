@@ -33,6 +33,18 @@ public final class Auth {
     public static final int MAX_FAILS = 5, BACKUP_CODES = 10;
     public static final long LOCK_MS = 15 * 60_000L, LINK_MS = 15 * 60_000L, ENROL_MS = 10 * 60_000L;
     public static final String KIND_SETUP = "setup", KIND_ENROL = "enrol", CONSOLE = "console";
+    /** A trusted device's login (D996, D997): 30 days from the login for every rank, never lengthened by use. */
+    public static final long TRUST_MS = 30L * 24 * 3_600_000L;
+    /** How often a trusted login's "last used" is written at most. */
+    public static final long TOUCH_MS = 3_600_000L;
+    /** Trusted devices per staff member (D998): a fourth forgets the one used longest ago. */
+    public static final int MAX_TRUSTED = 3;
+    /** The start of the log line a new trusted device writes, which Owners see at their next visit (D999). */
+    public static final String TRUSTED_LINE = "trusted a device";
+    /** An Owner's visit is a new one after this long without the panel (D1021). */
+    public static final long VISIT_GAP_MS = 3_600_000L;
+    /** How often a visit's "last seen" is written at most while it goes on. */
+    static final long SEEN_WRITE_MS = 60_000L;
     private static final Pattern MC_NAME = Pattern.compile("[A-Za-z0-9_]{3,16}");
     private static final Pattern EMAIL = Pattern.compile("[^@\\s,]{1,64}@[^@\\s,]{1,189}\\.[^@\\s,]{2,}");
     private static final Pattern SECRET = Pattern.compile("[A-Z2-7]{32}");
@@ -53,7 +65,22 @@ public final class Auth {
      * What a login came to. OK: {@code token} is the session's; ENROL: the authenticator was reset, {@code token} is the
      * 10-minute step to set up a new one; LOCKED: {@code until} says when it opens again.
      */
-    public record Login(Outcome outcome, String token, Account account, long until, int backupLeft) {
+    public record Login(Outcome outcome, String token, Account account, long until, int backupLeft, boolean trusted) {
+        public Login(Outcome outcome, String token, Account account, long until, int backupLeft) {
+            this(outcome, token, account, until, backupLeft, false);
+        }
+
+        /** How long the login's cookie lasts: 30 days when trusted, else as long as the rank's login (D281, D428). */
+        public long cookieMs() {
+            return trusted ? TRUST_MS : account == null ? 0 : account.session().toMillis();
+        }
+    }
+
+    /**
+     * A trusted device as its owner and the Owners see it (D999): {@code id} names it for FORGET without giving away its
+     * login; {@code current} is the device asking.
+     */
+    public record Device(String id, String label, long trustedAt, long lastUsedAt, long until, boolean current) {
     }
 
     /** A finished setup: the new session, and the backup codes, shown once. */
@@ -421,14 +448,31 @@ public final class Auth {
      * their backup codes (each works once).
      */
     public Login login(String accessEmail, String password, String code) throws Exception {
-        Optional<Account> first = store.accountByEmail(normalEmail(accessEmail));
-        if (first.isEmpty()) {
-            return loginLocked(accessEmail, password, code);
-        }
-        return locked(first.get().id, () -> loginLocked(accessEmail, password, code));
+        return login(accessEmail, password, code, false, "");
     }
 
-    private Login loginLocked(String accessEmail, String password, String code) throws Exception {
+    /**
+     * The same, with the login page's "Trust this device for 30 days" ticked or not (D996): a trusted login lasts 30
+     * days whatever the rank, and is listed with a label from {@code userAgent}. A login that has to set up a new
+     * authenticator first (ENROL) is never trusted; the next one can be.
+     */
+    public Login login(String accessEmail, String password, String code, boolean trust, String userAgent) throws Exception {
+        return login(accessEmail, password, code, trust, userAgent, "");
+    }
+
+    /**
+     * The same, from a browser that may already hold a login ({@code previousToken}): a successful login replaces it,
+     * ended before the trusted-device limit is counted, so a second tab's login never pushes out a real device (audit).
+     */
+    public Login login(String accessEmail, String password, String code, boolean trust, String userAgent, String previousToken) throws Exception {
+        Optional<Account> first = store.accountByEmail(normalEmail(accessEmail));
+        if (first.isEmpty()) {
+            return loginLocked(accessEmail, password, code, trust, userAgent, previousToken);
+        }
+        return locked(first.get().id, () -> loginLocked(accessEmail, password, code, trust, userAgent, previousToken));
+    }
+
+    private Login loginLocked(String accessEmail, String password, String code, boolean trust, String userAgent, String previousToken) throws Exception {
         long now = clock.getAsLong();
         String email = normalEmail(accessEmail);
         Optional<Account> found = store.accountByEmail(email).filter(a -> a.active && a.password != null);
@@ -479,7 +523,10 @@ public final class Auth {
         a.lastLoginAt = now;
         store.update(a);
         log(a.email, "logged in");
-        return new Login(Outcome.OK, openSession(a), a, 0, a.backup.size());
+        if (previousToken != null && !previousToken.isEmpty()) {
+            store.deleteSession(box.fingerprint(previousToken)); // this browser's earlier login is replaced
+        }
+        return new Login(Outcome.OK, trust ? openTrusted(a, userAgent) : openSession(a), a, 0, a.backup.size(), trust);
     }
 
     private String openSecret(Account a) {
@@ -527,8 +574,154 @@ public final class Auth {
     }
 
     /**
+     * A trusted login (D996 to D998), under the account's lock: run-out trusted logins are cleared, and with
+     * {@link #MAX_TRUSTED} already trusted the one used longest ago is forgotten.
+     */
+    private String openTrusted(Account a, String userAgent) throws Exception {
+        long now = clock.getAsLong();
+        String label = DeviceLabel.of(userAgent);
+        List<PanelStore.Session> kept = new ArrayList<>(liveTrusted(a.id, now));
+        while (kept.size() >= MAX_TRUSTED) {
+            PanelStore.Session oldest = kept.stream().min(java.util.Comparator.comparingLong(PanelStore.Session::lastUsedAt)).orElseThrow();
+            store.deleteSession(oldest.token());
+            kept.remove(oldest);
+            log(a.email, "forgot the trusted device " + oldest.device() + ", used longest ago, for a new one (" + MAX_TRUSTED + " at most)");
+        }
+        String token = Tokens.token();
+        store.saveSession(new PanelStore.Session(box.fingerprint(token), a.id, now, now + TRUST_MS, true, label, now));
+        log(a.email, TRUSTED_LINE + " (" + label + ") for 30 days");
+        return token;
+    }
+
+    /** An account's trusted logins that have not run out; the run-out ones are deleted on the way. */
+    private List<PanelStore.Session> liveTrusted(long accountId, long now) throws Exception {
+        List<PanelStore.Session> live = new ArrayList<>();
+        for (PanelStore.Session s : store.trustedSessionsOf(accountId)) {
+            if (s.expiresAt() < now) {
+                store.deleteSession(s.token());
+            } else {
+                live.add(s);
+            }
+        }
+        return live;
+    }
+
+    private String deviceId(PanelStore.Session s) {
+        return box.fingerprint("device:" + s.token()).substring(0, 16);
+    }
+
+    private List<Device> devicesOf(long accountId, String currentToken) throws Exception {
+        String current = currentToken == null || currentToken.isEmpty() ? "" : box.fingerprint(currentToken);
+        List<Device> out = new ArrayList<>();
+        for (PanelStore.Session s : liveTrusted(accountId, clock.getAsLong())) {
+            out.add(new Device(deviceId(s), s.device(), s.createdAt(), s.lastUsedAt(), s.expiresAt(), s.token().equals(current)));
+        }
+        out.sort(java.util.Comparator.comparingLong(Device::trustedAt).reversed());
+        return out;
+    }
+
+    /** Your own trusted devices, newest first, the one asking marked (D999). */
+    public List<Device> devices(Account who, String currentToken) throws Exception {
+        return devicesOf(who.id, currentToken);
+    }
+
+    /** A staff member's trusted devices, for an Owner (D999); the same accounts an Owner looks after as for resets. */
+    public List<Device> devicesOf(Account by, long id) throws Exception {
+        return devicesOf(target(by, id).id, "");
+    }
+
+    /** Forgets one of your trusted devices; forgetting the one you are on logs you out there. */
+    public void forget(Account who, String deviceId) throws Exception {
+        locked(who.id, () -> {
+            forgetLocked(who.id, deviceId, who.email, "forgot their trusted device ");
+            return null;
+        });
+    }
+
+    /** Forgets every one of your trusted devices, the one you are on included. */
+    public int forgetAll(Account who) throws Exception {
+        return locked(who.id, () -> forgetAllLocked(who.id, who.email, "forgot all their trusted devices"));
+    }
+
+    /** An Owner forgets one of a staff member's trusted devices (D999). */
+    public void forget(Account by, long id, String deviceId) throws Exception {
+        locked(id, () -> {
+            Account t = target(by, id);
+            forgetLocked(t.id, deviceId, by.email, "forgot a trusted device of " + t.email + ": ");
+            return null;
+        });
+    }
+
+    /** An Owner forgets all of a staff member's trusted devices (D999). */
+    public int forgetAll(Account by, long id) throws Exception {
+        return locked(id, () -> {
+            Account t = target(by, id);
+            return forgetAllLocked(t.id, by.email, "forgot all the trusted devices of " + t.email);
+        });
+    }
+
+    private void forgetLocked(long accountId, String deviceId, String who, String what) throws Exception {
+        for (PanelStore.Session s : liveTrusted(accountId, clock.getAsLong())) {
+            if (deviceId(s).equals(deviceId)) {
+                store.deleteSession(s.token());
+                log(who, what + s.device());
+                return;
+            }
+        }
+        throw new Refused("That device is not trusted any more.");
+    }
+
+    private int forgetAllLocked(long accountId, String who, String what) throws Exception {
+        List<PanelStore.Session> all = liveTrusted(accountId, clock.getAsLong());
+        for (PanelStore.Session s : all) {
+            store.deleteSession(s.token());
+        }
+        if (!all.isEmpty()) {
+            log(who, what + " (" + all.size() + ")");
+        }
+        return all.size();
+    }
+
+    /** When the login behind a cookie ends (0: no such login), for "your login here ends …" on an untrusted device. */
+    public long endsAt(String token) throws Exception {
+        if (token == null || token.isEmpty()) {
+            return 0;
+        }
+        return store.session(box.fingerprint(token)).map(PanelStore.Session::expiresAt).orElse(0L);
+    }
+
+    /**
+     * An Owner opens the panel (D1021): where their "since your last visit" lines count from. A visit is a new one after
+     * {@link #VISIT_GAP_MS} without the panel, and then counts from when the previous one was last seen; an account
+     * never seen this way counts from its previous login, as before. Reloads within a visit keep the same point.
+     */
+    public long visitSince(Account who) throws Exception {
+        return locked(who.id, () -> {
+            Optional<Account> found = store.account(who.id);
+            if (found.isEmpty()) {
+                return who.previousLoginAt;
+            }
+            Account a = found.get();
+            long now = clock.getAsLong(), since = a.visitSince;
+            boolean fresh = a.seenAt == 0 || now - a.seenAt >= VISIT_GAP_MS;
+            if (fresh) {
+                since = a.seenAt == 0 ? a.previousLoginAt : a.seenAt;
+            }
+            if (fresh || now - a.seenAt >= SEEN_WRITE_MS) {
+                store.saveVisit(a.id, now, since);
+            }
+            return since;
+        });
+    }
+
+    /** New trusted devices since a time, for an Owner's next visit, as lock-outs are shown (D282, D999). */
+    public List<PanelStore.LogLine> trustedSince(long sinceMs) throws Exception {
+        return store.logStarting(sinceMs, TRUSTED_LINE, 200);
+    }
+
+    /**
      * Who a session belongs to, while it lasts and only for the same Cloudflare identity (a session taken to another
-     * identity is ended and logged).
+     * identity is ended and logged). A trusted login's "last used" is written at most once an hour.
      */
     public Optional<Account> check(String token, String accessEmail) throws Exception {
         if (token == null || token.isEmpty()) {
@@ -548,6 +741,10 @@ public final class Auth {
             store.deleteSession(fp);
             log(normalEmail(accessEmail), "used the login of " + a.get().email + " under another Cloudflare identity; that login was ended");
             return Optional.empty();
+        }
+        long now = clock.getAsLong();
+        if (s.get().trusted() && now - s.get().lastUsedAt() >= TOUCH_MS) {
+            store.touchSession(fp, now);
         }
         return a;
     }

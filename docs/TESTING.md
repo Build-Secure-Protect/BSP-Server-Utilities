@@ -3874,3 +3874,136 @@ Also: the canvas's hint line is shortened so it is not cut at GUI scale 4 on 192
 6. A failure while starting a second time, with the library already loaded, was called "Spout's library could not be loaded". It is a failed call.
 7. The comments and the changelog said a failed GL/DX lock makes Spout refuse frames. In 2.007.018 it answers true and skips the frame; refusals while initialised mean its interop objects are gone. Corrected, and the freeze that cannot be seen with frame counting off is said plainly.
 8. A reason longer than three lines was cut with no sign. It ends in "…" and shows whole on hover. The test gained counts that go back to 0 or wrap, a run initialised then not, the stall's length, and exact steps at 144 fps.
+
+## 2026-12-16: trusted devices on the staff panel, the rule (SU-231; D996 to D999)
+Staff panel only: the mod, its packets and the network protocol (15) are unchanged.
+
+**JUnit:** 257/257 (243 before); new `TrustedDevicesTest` (14):
+- a trusted login lasts 30 days for an Owner and a Moderator, while their untrusted logins still end at 48 hours and 7 days;
+- daily use never lengthens the 30 days;
+- a trusted login used under another Cloudflare identity is refused and ended;
+- a fourth trusted device forgets the one used longest ago (a device used again is kept), newest first in the list, the asking device marked, and a log line;
+- an untrusted login takes no place among the three;
+- "last used" is written at most once an hour;
+- FORGET one and FORGET ALL (the asking device included), a device forgotten twice or made up is refused, and a device's id gives nothing of its login away;
+- Owners see and forget a staff member's devices; Admins, Moderators and an Owner's own (through Staff accounts) are refused, and another's devices are untouched;
+- a change of items, bank or bounty power, a rank change, an authenticator reset, a login reset, a removal and the console's reset of an Owner each leave no trusted device;
+- logging out ends the trust;
+- Owners' "trusted since" list holds only trusted logins;
+- run-out trusted logins are cleared and take no place;
+- the plain login stays untrusted;
+- labels for Safari on iPhone, Chrome on Windows, Firefox on Mac, Edge on Android, Chrome on iPad, Samsung Internet, Opera, and "A browser".
+
+**Built:** the full `./gradlew build` and `./gradlew -p staff-panel build` pass. The released jars (mod 0.31.1, panel 0.15.0) were backed up first and put back, byte-identical. No jar holds SU-231 yet.
+
+**Untested against MySQL:** the `panel_sessions` columns and the `ALTER TABLE` for a table from before. The JUnit runs on the memory store. Checks once a jar with SU-233 is on the panel's server:
+1. The panel starts against the live database with no error, and `SHOW COLUMNS FROM <prefix>panel_sessions` lists `trusted`, `device` and `last_used`.
+2. Staff logged in before the update stay logged in, untrusted, until their login's usual end.
+3. The checks of SU-233 (the tick box, the lists) follow from there.
+
+## 2026-12-16: trusted devices on the staff panel, the pages (SU-233; D996 to D1001, D1020, set CA)
+Staff panel only: the mod, its packets and the network protocol (15) are unchanged.
+
+**JUnit:** 262/262 (257 before); new `TrustedDevicesPanelTest` (5):
+- the login page has the tick box, unticked; a ticked login's cookie is 30 days and an unticked one an Owner's 48 hours; a login sending no tick is untrusted;
+- `/api/devices` needs a login under the same Cloudflare identity, lists trusted devices only, marks this one, and gives an untrusted login's end;
+- FORGET of another device keeps you logged in, and that device must log in again; forgetting it twice is refused; FORGET of this device logs you out (the cookie is cleared); FORGET ALL from an untrusted login leaves that login;
+- `/api/staff` counts each staff member's trusted devices; `/api/staff/devices` lists them for an Owner, and is refused to a Moderator, for an Owner's own account and with no id; `forget-device` and `forget-devices` work for an Owner only; `/api/me` gives Owners (only) the devices trusted since their previous visit, with the Minecraft name and the device;
+- the scripts carry set CA's pieces and send the tick.
+
+**Checked in the demo panel** (`--demo`, this jar, at 1024 x 768 in the browser pane):
+- the login page unticked and ticked, as set CA;
+- More with no trusted devices (the one line), then after a ticked login "Chrome on Mac · this device · Trusted 16 Dec · used now · until 15 Jan" with FORGET and FORGET ALL;
+- FORGET's first press reads "Sure?"; the second logged out to the login page.
+- Found and fixed there: More's own page squeezed its cards in a window shorter than the page (an older fault: most of the More list was cut off); FORGET was filled coral like every danger key, so it has its own outline as drawn.
+
+**Not seen in a browser:** an Owner's Staff accounts with another staff member's trusted devices (the demo's other staff are never set up, so none can log in). The JUnit above covers the endpoints; the table row, the ⋯ item and the list under the row are untested on screen.
+
+**Untested on the live panel.** Checks once this jar runs on the panel's server:
+1. The panel starts against the live database, and `SHOW COLUMNS FROM <prefix>panel_sessions` lists `trusted`, `device` and `last_used`.
+2. Staff logged in before the update stay logged in, untrusted, until their login's usual end.
+3. On your phone: log in with the box ticked. More shows the phone as "this device", until a date 30 days ahead. Close the browser, open the panel the next day: no login asked (Cloudflare's own may be, D1000).
+4. On a computer, log in unticked. More lists the phone, and the line under it says when this login ends. FORGET the phone (two presses). On the phone, the panel asks for a login.
+5. As Owner, with a Moderator who has trusted a device: the gold line at the top of Staff accounts names it; their row says "1 trusted device"; ⋯ › Trusted devices (1)… opens the list under the row; FORGET works; CLOSE closes it.
+6. On the phone, a fourth trusted login (after three) forgets the one used longest ago; More says which remain.
+7. After a reset of a staff member's authenticator, their trusted devices are gone from the list.
+
+## 2026-12-16: trusted devices, the setup guide and the audit (SU-234; D1000)
+**Setup guide:** part 8 sets the `BSP staff` policy's and the application's **Session duration** to `1 month`, and says how to change both on a setup made with `1 week`. Part 12 explains trusted devices for staff.
+
+**Audit** (same day): one fresh read-only review, given the code, the owner's decisions and the confirmed look, not the builder's conclusions. It found the security baseline intact: the new POSTs go through the same-page check, the cookie's flags are unchanged, the device id gives nothing away, the 3-device limit holds under the account lock, every reset ends trusted logins, the migration works with old rows, and no untrusted text goes through innerHTML. Nine findings, each checked against the code:
+1. **Real, fixed.** The new `.btn.sure` overrode the panel's gold SURE? key, so Bans' and Items' SURE? turned coral. Only FORGET's second press is coral now (`.btn.forget.sure`). A test checks there's still one `.btn.sure`.
+2. **Real, fixed.** A login didn't end the login its browser already had. Two tabs on /login, both logged in trusted, left a phantom "Chrome on Mac" for 30 days, taking one of the 3 places. A login now ends the browser's earlier one. Tested.
+3. **Real, fixed.** The tick box was reset only after `/api/whoami` answered (up to 20 s on a slow phone), so a box ticked before then was quietly unticked. It's set up before anything is awaited.
+4. **Partly fixed, a question for the owner.**
+   - Fixed: the gold line left out the Owner's own trusted logins (tested) and gave a time with no day.
+   - Open: "since your last visit" counts from `previousLoginAt`, which moves only at a login. On an Owner's trusted device the line, and the lock-outs line, can repeat for up to 30 days.
+5. **Real, fixed.** FORGET's 3-second timer from an earlier press could undo a later arming after a failed forget. The key keeps its own timer and cancels it.
+6. **Real, fixed.** An open device list was built for both the table and the phone list (two requests), and stayed open after leaving More. It's built for the layout on screen and closes with the tab.
+7. **Not fixed (cosmetic).** iPadOS Safari sends a Mac User-Agent, so an iPad shows as "Safari on Mac". The User-Agent can't tell them apart.
+8. **Wording, fixed.** The guide said a trusted device is asked for "both" about once a month. The two run on separate clocks and can come on different days.
+9. **Tests added.** The trusted cookie keeps every flag; a second login from the same browser; the gold SURE? left alone; an Owner's own logins left out. A misnamed test is renamed.
+
+**JUnit:** 265/265. The full mod and panel builds pass. The released jars were put back, byte-identical.
+
+**Checked again in the demo panel:**
+- FORGET is outlined and its "Sure?" coral.
+- FORGET ALL goes back from "Sure?" after 3 seconds.
+- More's cards keep their height.
+
+## 2026-12-16: Owners' "since your last visit", and the release of panel 0.16.0 (D1021, D1022)
+**The change (D1021):**
+- The gold lines on Staff accounts (lock-outs and new trusted devices) count from the end of the Owner's previous visit. A visit is new after an hour without the panel.
+- Before, they counted from the previous login, which on a trusted device can be 30 days back.
+- `panel_staff` gains `seen_at` and `visit_since`, added at start; old rows read 0, which counts from the previous login as before.
+- `Auth.visitSince` runs on an Owner's `/api/me`. It writes "last seen" at most once a minute, through `saveVisit`, never through `update`, so no other change to the account overwrites it.
+
+**JUnit:** 267/267. New:
+- `TrustedDevicesTest.an_owner_s_last_visit_counts_from_the_end_of_the_previous_one_not_from_a_login`:
+  - never seen means the previous login;
+  - reloads and an account change within the hour keep the same point;
+  - after 3 hours away, it counts from the previous visit's last moment, with no login;
+  - "last seen" is written at most once a minute.
+- `TrustedDevicesPanelTest.an_owner_s_gold_lines_clear_after_an_hour_away_though_a_trusted_login_goes_on`: a lock-out and a trusted device show on this visit and its reloads, and are gone on a visit 2 hours later, under the same trusted login.
+
+**Release:**
+- Panel **0.16.0** (`staff-panel/build.gradle`; `staff-panel/CHANGELOG.md` `[0.16.0] - 2026-12-16`).
+- Jar `staff-panel/build/libs/bsp-staff-panel-0.16.0.jar`, Implementation-Version 0.16.0. `bsp-staff-panel-0.15.0.jar` is unchanged.
+- No mod change: the full mod build passes and `bsp-server-utilities-0.31.1.jar` was put back byte-identical.
+- The setup guide names the 0.16.0 jar and has "Updating to panel 0.16.0". Its vault copy (D333) was brought level with it, which also brings in the 0.8.0 to 0.13.0 update notes it had missed.
+
+**Updating (owner):**
+1. In Pterodactyl, Stop BSP-Staff-Panel.
+2. Upload `bsp-staff-panel-0.16.0.jar`.
+3. Delete the old `bsp-staff-panel.jar`, rename the new one to `bsp-staff-panel.jar`, and Start.
+4. The console starts with no database error.
+5. In Cloudflare, set the `BSP staff` policy's and the application's Session duration to `1 month` (guide part 8).
+6. Then the checks of SU-233 above (2026-12-16, "Untested on the live panel").
+7. Also check: as Owner, open More (Staff accounts). After a lock-out, open More again: the gold line shows it. Reload: it's still there. Come back to More more than an hour later (no new login on a trusted device): it's gone.
+
+## 2026-12-16: the second audit of panel 0.16.0, and its fixes
+A second fresh read-only review of the whole change, given the code, the decisions (D996 to D1022) and the first audit's fixes to check, not the builder's conclusions.
+
+**What it found sound:**
+- `visitSince`'s locking: no deadlock, and nothing nests another lock.
+- `update` and `saveVisit` kept apart, in both stores.
+- The `panel_staff` migration and column indexes.
+- "Since" never moving backwards.
+- The first audit's fixes.
+- The security baseline, and no innerHTML of network text.
+
+Eight findings, each checked against the code:
+1. **Real, fixed.** The page's reconnect check (`recheck`, after a panel restart or a laptop waking) calls `/api/me`, which counted as an Owner's visit and could use up their gold lines unseen. The lines and the visit moved to their own Owner-only request, `/api/staff/news`, which only drawing Staff accounts makes. Tested: a reconnect hours later leaves the lock-out for the next look at Staff accounts.
+2. **Real, fixed** with 1. Any page load used up the visit, though the lines show only on More. Now only a visit to Staff accounts does, which is what D1021 is for.
+3. **Real, fixed.** The browser's earlier login was ended after the 3-device limit counted it, so a second tab's trusted login could push out a real device. `Auth.login` ends it first, under the account lock. Tested.
+4. **Minor, fixed.** The Status column counted the Owner's own and other Owners' devices, which Staff accounts can't act on. Only the staff an Owner looks after are counted now. Tested. Other Owners' new trusted devices stay in the gold line, as their lock-outs do.
+5. **Not changed.** With no trusted devices, More shows one line and not when this login ends. That's the confirmed look (set CA, caption 2b).
+6. **Wording, fixed.** The guide said an Owner sees "anyone's" devices; it now says the staff they look after. The vault copy matches.
+7. **Wording, fixed.** The changelog read as if logging out ends every trusted login.
+8. **Fixed.** This file didn't say the `panel_staff` columns are untested against MySQL. Check 1 of the update now covers both tables.
+
+**JUnit:** 268/268. The full mod and panel builds pass. Panel jar `bsp-staff-panel-0.16.0.jar`; the released jars are unchanged.
+
+**Untested against MySQL:** the `panel_sessions` and `panel_staff` columns, their `ALTER TABLE` on existing tables, and `saveVisit`. Check on the live panel after the update:
+- `SHOW COLUMNS FROM <prefix>panel_sessions LIKE 'trusted'` and `SHOW COLUMNS FROM <prefix>panel_staff LIKE 'seen_at'` each list one row.
+

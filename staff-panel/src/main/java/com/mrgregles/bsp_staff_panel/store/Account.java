@@ -30,6 +30,12 @@ public final class Account {
     public boolean bankPower;
     /** A Moderator an Owner trusts to add, remove, extend and blank bounties (D527); Admins and Owners always may. */
     public boolean bountyPower;
+    /**
+     * An Owner's visits (D1021): when they last had the panel open, and where "since your last visit" counts from (the
+     * end of their previous visit). Kept apart from the other fields: {@link PanelStore#saveVisit} writes them, never
+     * {@link PanelStore#update}. 0 for an account never seen this way.
+     */
+    public long seenAt, visitSince;
 
     /** How long a login lasts (D281): 48 hours for Admins and Owners, and for a Moderator with the items or bank power (D428, D504), else 7 days. */
     public java.time.Duration session() {
@@ -75,6 +81,8 @@ public final class Account {
         a.itemsPower = itemsPower;
         a.bankPower = bankPower;
         a.bountyPower = bountyPower;
+        a.seenAt = seenAt;
+        a.visitSince = visitSince;
         return a;
     }
 }
