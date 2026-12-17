@@ -50,6 +50,10 @@ public final class QuietTimes {
     private final Map<Long, AlertWindowRow> windows = new LinkedHashMap<>();
     private State state;
     private long seq;
+    /** Servers in the MODS tab's maintenance (D1057), by lower-case name, with when it began; kept in memory only, so a panel restart turns their alerts back on. */
+    private final Map<String, Long> mods = new LinkedHashMap<>();
+    /** How far ahead a MODS pause reaches, as a window's end: until the MODS tab ends it. */
+    public static final long MODS_OPEN = Long.MAX_VALUE / 4;
 
     public QuietTimes(LongSupplier clock, PanelStore store, ZoneId zone) {
         this.clock = clock;
@@ -101,8 +105,26 @@ public final class QuietTimes {
         return e;
     }
 
-    /** The end of the restart window this server is in now, or 0 when it is in none (D881). */
+    /** Pauses this one server's alerts for the MODS tab's maintenance (D1057); the rest of the network still alerts. */
+    public synchronized void pauseForMods(String server, long now) {
+        mods.putIfAbsent(server.toLowerCase(Locale.ROOT), now);
+    }
+
+    /** Its alerts back on: if it is still down, the checks start now and the normal NOT BACK alert follows (D1060, D881). */
+    public synchronized void resumeForMods(String server) {
+        mods.remove(server.toLowerCase(Locale.ROOT));
+    }
+
+    /** When this server's MODS pause began, or 0 when it has none. */
+    public synchronized long modsSince(String server) {
+        return mods.getOrDefault(server.toLowerCase(Locale.ROOT), 0L);
+    }
+
+    /** The end of the restart window this server is in now, or 0 when it is in none (D881); a MODS pause counts as an open window. */
     public synchronized long windowEnd(String server, long now) {
+        if (mods.containsKey(server.toLowerCase(Locale.ROOT))) {
+            return MODS_OPEN;
+        }
         long end = 0;
         for (AlertWindowRow w : windows.values()) {
             if (covers(w, server)) {
@@ -423,7 +445,7 @@ public final class QuietTimes {
 
     /** What the pages show of this, in short (the pages read again when it changes). */
     public synchronized String signature(long now) {
-        StringBuilder b = new StringBuilder(state.mode.name()).append(state.until).append(off(now));
+        StringBuilder b = new StringBuilder(state.mode.name()).append(state.until).append(off(now)).append(mods.keySet());
         windows.values().forEach(w -> b.append('|').append(w.id()).append(w.atMs()).append(activeEnd(w, now) > 0));
         return b.toString();
     }

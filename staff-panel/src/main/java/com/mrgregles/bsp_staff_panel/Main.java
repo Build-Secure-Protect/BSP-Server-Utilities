@@ -230,6 +230,52 @@ public final class Main {
         if (demo) {
             DemoAlerts.fill(alerts, port); // a server frozen soon after the start, one restarting, a few ended (SU-168)
         }
+        com.mrgregles.bsp_staff_panel.mods.ModStage modStage = new com.mrgregles.bsp_staff_panel.mods.ModStage(demo ? java.nio.file.Files.createTempDirectory("bsp-mods-staging") // SU-247: the MODS tab's batch
+                : Path.of("mods-staging"), System::currentTimeMillis);
+        com.mrgregles.bsp_staff_panel.mods.ModsCheck modsCheck = modsCheck(demo, store, seenKey); // SU-248
+        com.mrgregles.bsp_staff_panel.mods.ModPlanner modsPlanner = new com.mrgregles.bsp_staff_panel.mods.ModPlanner(modsCheck.ptero(), store, modsCheck.key(), modStage, // SU-249
+                System::currentTimeMillis, java.time.ZoneId.systemDefault(), demo ? java.nio.file.Files.createTempDirectory("bsp-mods-reads") : Path.of("mods-reads"));
+        com.mrgregles.bsp_staff_panel.act.Actions modsActions = actions; // SU-250a: APPLY and UNDO, each step in the Action Log
+        com.mrgregles.bsp_staff_panel.mods.ModApply modsApply = new com.mrgregles.bsp_staff_panel.mods.ModApply(modsPlanner, modsCheck.ptero(), modStage, store,
+                new com.mrgregles.bsp_staff_panel.mods.ModsLog(store, () -> modsActions::plainNotice, System::currentTimeMillis), System::currentTimeMillis,
+                Executors.newSingleThreadExecutor(r -> {
+                    Thread t = new Thread(r, "panel-mods");
+                    t.setDaemon(true);
+                    return t;
+                }));
+        com.mrgregles.bsp_staff_panel.alerts.Alerts modsAlerts = alerts;
+        com.mrgregles.bsp_staff_panel.mods.ModMaintenance maintenance = new com.mrgregles.bsp_staff_panel.mods.ModMaintenance(modsApply, (servers, by, action) -> { // SU-250b
+            com.google.gson.JsonObject f = new com.google.gson.JsonObject();
+            f.addProperty("action", action);
+            java.util.Map<String, com.mrgregles.bsp_staff_panel.act.Actions.Answer> got = modsActions.askAll(servers, by.mcName, by.rank.name(), f);
+            java.util.Map<String, String> why = new java.util.LinkedHashMap<>();
+            for (String s : servers) {
+                com.mrgregles.bsp_staff_panel.act.Actions.Answer x = got.get(s);
+                why.put(s, x == null ? "no answer" : x.ok() ? null : x.message());
+            }
+            return why;
+        }, new com.mrgregles.bsp_staff_panel.mods.ModMaintenance.Alerts() {
+            @Override
+            public void pause(String server) {
+                if (modsAlerts.quiet() != null) {
+                    modsAlerts.quiet().pauseForMods(server, System.currentTimeMillis());
+                }
+            }
+
+            @Override
+            public void resume(String server) {
+                if (modsAlerts.quiet() != null) {
+                    modsAlerts.quiet().resumeForMods(server);
+                }
+            }
+        }).withKey(modsCheck.key());
+        modsApply.withMaintenance(maintenance);
+        feed.onSnapshot(maintenance::heard); // live again: its snapshot heard after its start (D1060)
+        try {
+            modsApply.recover();
+        } catch (Exception e) {
+            System.out.println("MODS tab: the journal could not be read at start: " + e.getMessage());
+        }
         PanelServer server = new PanelServer(host, port, publicUrl, gate, auth, store, feed, System::currentTimeMillis).withActions(actions).withChat(chat).withTalk(talk)
                 .withNotes(notes).withPictures(pictures).withMap(mapRoot.isEmpty() ? null : Path.of(mapRoot))
                 .withMapShown(new com.mrgregles.bsp_staff_panel.web.MapShown(store, System::currentTimeMillis))
@@ -247,7 +293,8 @@ public final class Main {
                 }))
                 .withAlerts(alerts).withArenas(arenas).withRaidKits(new com.mrgregles.bsp_staff_panel.arenas.RaidKitDesk(feed, () -> marketActions, System::currentTimeMillis))
                 .withTotems(totems).withPlayerTalk(playerTalk)
-                .withOffline(new com.mrgregles.bsp_staff_panel.players.OfflineDesk(store, feed, System::currentTimeMillis, seenKey)).start();
+                .withOffline(new com.mrgregles.bsp_staff_panel.players.OfflineDesk(store, feed, System::currentTimeMillis, seenKey))
+                .withMods(modStage).withModsCheck(modsCheck).withModsPlanner(modsPlanner).withModsApply(modsApply).start();
         if (!mapRoot.isEmpty() && !java.nio.file.Files.isRegularFile(Path.of(mapRoot, "index.html"))) {
             System.out.println("The map's folder " + mapRoot + " holds no index.html yet: BlueMap writes it on its first start (or check the mount).");
         }
@@ -411,6 +458,17 @@ public final class Main {
             }
         }, 2, 1, TimeUnit.SECONDS);
         return s::shutdownNow;
+    }
+
+    /** The MODS tab's Pterodactyl (SU-248; D1046): the demo's made-up one, or bsp-deployer's key from the variables. Never prints the key. */
+    private static com.mrgregles.bsp_staff_panel.mods.ModsCheck modsCheck(boolean demo, PanelStore store, byte[] actionKey) {
+        if (demo) {
+            return DemoMods.check((MemoryStore) store, System::currentTimeMillis);
+        }
+        com.mrgregles.bsp_staff_panel.mods.PteroSettings s = com.mrgregles.bsp_staff_panel.mods.PteroSettings.fromEnv();
+        System.out.println("MODS tab: " + s);
+        return new com.mrgregles.bsp_staff_panel.mods.ModsCheck(s.ready() ? new com.mrgregles.bsp_staff_panel.mods.PteroClient(s) : null, s.whyNot(), store,
+                actionKey, System::currentTimeMillis);
     }
 
     private static void console(Auth auth, PanelStore store, String publicUrl, PanelServer server, Runnable stopFeed, String actionKey,

@@ -1319,6 +1319,7 @@
   "gui.bsp_server_utilities.admin.tab.referrals": "Referrals",
   "gui.bsp_server_utilities.admin.page.referrals": "Codes, the hours, both rewards and every referral",
   "gui.bsp_server_utilities.panel.log.kind.referral": "Referrals",
+  "gui.bsp_server_utilities.panel.log.kind.mods": "Mods",
   "gui.bsp_server_utilities.admin.setup.feature.referrals": "Referrals",
   "gui.bsp_server_utilities.admin.setup.about.referrals": "Referrals: new players enter a friend's code, and both are paid once the new player has played the hours.",
   "message.bsp_server_utilities.setup.feature.referrals": "Referrals",

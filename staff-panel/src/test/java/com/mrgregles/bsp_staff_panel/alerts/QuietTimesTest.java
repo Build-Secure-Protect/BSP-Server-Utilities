@@ -334,4 +334,35 @@ class QuietTimesTest {
         assertFalse(before.equals(r.watch.signature()), "the pages hear of it");
         assertEquals("all servers, every day 06:00 to 06:10", QuietTimes.describe(new AlertWindowRow(1, "", 127, "", 360, 370, "", "", 0)));
     }
+
+    // ------------------------------------------------------------------ the MODS tab's per-server pause (SU-250b, D1057, D1060)
+
+    @Test
+    void a_server_in_mods_maintenance_is_not_alerted_for_and_the_rest_are() throws Exception {
+        AlertsTest.Rig r = rig(uk(2026, 12, 17, 14, 0, 0));
+        QuietTimes q = quiet(r);
+        r.heard("BSP-Spawn");
+        r.heard("BSP-Boulderbrook");
+        r.heard("BSP-Frostwarf");
+        q.pauseForMods("BSP-Spawn", r.clock.get());
+        q.pauseForMods("bsp-frostwarf", r.clock.get());
+        assertEquals(QuietTimes.MODS_OPEN, q.windowEnd("bsp-spawn", r.clock.get()), "any case");
+        assertEquals(r.clock.get(), q.modsSince("BSP-Spawn"));
+        r.run(10 * 60_000, "BSP-Boulderbrook", "BSP-Frostwarf"); // Spawn stopped for 10 minutes
+        assertTrue(r.letters.isEmpty(), "no email for a server in MODS maintenance");
+        assertTrue(r.knocked.isEmpty(), "not even checked");
+        assertEquals("no email: in maintenance (MODS)", r.alerts().get(0).emailNote);
+        com.google.gson.JsonObject states = r.watch.json(true).getAsJsonObject("servers");
+        assertEquals("MODS", states.getAsJsonObject("BSP-Spawn").get("state").getAsString());
+        assertTrue(states.getAsJsonObject("BSP-Spawn").get("down").getAsBoolean());
+        assertEquals(QuietTimes.Mode.ON, q.state().mode(), "the network-wide mode is unchanged");
+
+        q.resumeForMods("BSP-Spawn"); // not heard within 15 minutes of its start: alerts back on (D1060)
+        r.run(2_000, "BSP-Boulderbrook", "BSP-Frostwarf");
+        assertTrue(r.alerts().get(0).note.contains("still down when its window ended"), r.alerts().get(0).note);
+        r.run(62_000, "BSP-Boulderbrook", "BSP-Frostwarf");
+        assertEquals("BSP-Spawn has crashed", r.subjects(), "the normal checks and alert follow");
+        assertEquals(0, q.modsSince("BSP-Spawn"));
+        assertTrue(q.modsSince("BSP-Frostwarf") > 0, "the other server stays paused until its own end");
+    }
 }

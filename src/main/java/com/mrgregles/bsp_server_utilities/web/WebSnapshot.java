@@ -56,6 +56,8 @@ public final class WebSnapshot {
         WebShops.addTo(server, o); // which servers answer for the shops, and when shops and their own stalls last changed (SU-165)
         WebKits.addTo(server, o); // which servers answer for the kits, whether kits are on here, and when a kit last changed (SU-171)
         WebArenas.addTo(server, o); // this server's arenas in a few numbers, its next starts, and when an arena or raid kit last changed (SU-186)
+        o.addProperty("modList", WebMods.written()); // this start's mod list is in web_mods, for the MODS tab (SU-246)
+        WebMaintenance.addTo(o); // a maintenance countdown running here, and when it ends (SU-246, D1048)
         JsonArray list = new JsonArray();
         for (ServerPlayer p : players) {
             list.add(player(server, p));

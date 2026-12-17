@@ -235,6 +235,63 @@ public final class MemoryStore implements PanelStore {
         return List.copyOf(web);
     }
 
+    private final List<WebModsRow> webMods = new ArrayList<>();
+
+    @Override
+    public synchronized List<WebModsRow> webMods() {
+        return List.copyOf(webMods);
+    }
+
+    private String trustedSetup;
+    private final List<ModsBatchRow> modsBatches = new ArrayList<>();
+    private final List<String[]> actionLog = new ArrayList<>();
+
+    @Override
+    public synchronized long insertModsBatch(ModsBatchRow row) {
+        long id = modsBatches.size() + 1L;
+        modsBatches.add(new ModsBatchRow(id, row.atMs(), row.byName(), row.kind(), row.state(), row.journal(), row.undoOf()));
+        return id;
+    }
+
+    @Override
+    public synchronized void updateModsBatch(long id, String state, String journal) {
+        ModsBatchRow r = modsBatches.get((int) id - 1);
+        modsBatches.set((int) id - 1, new ModsBatchRow(id, r.atMs(), r.byName(), r.kind(), state, journal, r.undoOf()));
+    }
+
+    @Override
+    public synchronized List<ModsBatchRow> modsBatches(int limit) {
+        List<ModsBatchRow> out = new ArrayList<>(modsBatches);
+        java.util.Collections.reverse(out);
+        return out.stream().limit(limit).toList();
+    }
+
+    @Override
+    public synchronized void insertActionLog(String uid, long atMs, String server, String actor, String text) {
+        actionLog.add(new String[]{uid, String.valueOf(atMs), server, actor, text});
+    }
+
+    /** Tests: the Action Log entries written, oldest first: {uid, at, server, actor, text}. */
+    public synchronized List<String[]> actionLog() {
+        return List.copyOf(actionLog);
+    }
+
+    @Override
+    public synchronized String trustedSetup() {
+        return trustedSetup;
+    }
+
+    /** Tests and the demo: TRUST MY SETUP's JSON as a game server would write it. */
+    public synchronized void putTrustedSetup(String json) {
+        trustedSetup = json;
+    }
+
+    /** Tests and the demo: a mod list as a game server would write it. */
+    public synchronized void putWebMods(WebModsRow row) {
+        webMods.removeIf(r -> r.server().equals(row.server()));
+        webMods.add(row);
+    }
+
     // ------------------------------------------------------------------ chat (SU-36)
 
     private record Chat(long id, String uid, long at, String server, String name, String text, String line) {

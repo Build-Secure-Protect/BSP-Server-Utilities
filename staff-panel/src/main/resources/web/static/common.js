@@ -120,5 +120,6 @@ const ICONS = {
   Arenas: '<svg viewBox="0 0 24 24"><path d="M5 4l10 10M19 4 9 14"/><path d="m4 20 4-4M20 20l-4-4"/><path d="m6 14 4 4M18 14l-4 4"/></svg>',
   Totems: '<svg viewBox="0 0 24 24"><path d="M12 2 7 8l5 6 5-6z"/><path d="M12 14v4M8 21h8M9 18h6"/></svg>',
   Staff: '<svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/></svg>',
+  Mods: '<svg viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/></svg>',
   More: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>',
 };

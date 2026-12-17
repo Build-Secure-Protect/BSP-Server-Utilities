@@ -216,9 +216,14 @@ to make themselves Owner of the panel.
    GRANT SELECT ON bsp.bsp_su_seen TO 'bsp_panel'@'<host>';
    GRANT SELECT, INSERT ON bsp.bsp_su_notices TO 'bsp_panel'@'<host>';
    GRANT SELECT, INSERT, DELETE ON bsp.bsp_su_web_chat TO 'bsp_panel'@'<host>';
+   GRANT SELECT ON bsp.bsp_su_web_mods TO 'bsp_panel'@'<host>';
+   GRANT SELECT ON bsp.bsp_su_check_setup TO 'bsp_panel'@'<host>';
+   GRANT INSERT ON bsp.bsp_su_log TO 'bsp_panel'@'<host>';
    ```
    Each answers `Query OK`. A `GRANT` that says `Table 'bsp.bsp_su_...' doesn't exist` means no game server has run
-   0.14.0 yet (`bsp_su_steals`: 0.16.0; `bsp_su_talks` and `bsp_su_talk_lines`: 0.17.0; `bsp_su_seen`: 0.18.0) (part 3): do part 3 first, then run that line again.
+   0.14.0 yet (`bsp_su_steals`: 0.16.0; `bsp_su_talks` and `bsp_su_talk_lines`: 0.17.0; `bsp_su_seen`: 0.18.0;
+   `bsp_su_web_mods`: 0.34.0) (part 3): do part 3 first, then run that line again. The last three are for the MODS tab
+   (part 15): reading the servers' mod lists and TRUST MY SETUP, and writing its steps into the Action Log.
    **Paste the password from your note; never retype it** (a missed `/` or `+` is easy). Then check that MariaDB has
    exactly the password in your note (the answer shows nothing secret; paste the password between the quotes):
    ```sql
@@ -493,6 +498,7 @@ Cloudflare and passes the address's visitors to the panel. Nothing comes in thro
   panel takes the new pictures within a minute; a page already open keeps grey tiles with two letters until it is
   reloaded.
 - **The map**: [STAFF_MAP_SETUP.md](STAFF_MAP_SETUP.md) (BlueMap's own server, the mounts, `map.root`).
+- **The MODS tab** (Owners update mod jars on the game servers from the panel): part 15.
 
 ## 14. Checking it works
 1. On every game server, `su status`: players sent every 5 s, signed, the panel's actions taken, Redis connected.
@@ -533,6 +539,81 @@ Cloudflare and passes the address's visitors to the panel. Nothing comes in thro
    (Redis stopped for a minute, a server restarted, a phone in airplane mode, and so on). This setup is the first
    time the panel meets your real Redis and MariaDB: do those checks before staff rely on it.
 
+## 15. The MODS tab (optional: updating mods from the panel)
+On the **MODS** tab an Owner uploads new mod jars, sees one plan for the whole network (which old jar leaves `mods`
+on which server, which new one goes in), and applies it, now with an in-game countdown and the servers stopped and
+started, or for the next restart. Old jars go to `mods-old/<date>/` on each server, never deleted, and UNDO puts the
+last update back. Every step is in the Action Log (kind Mods).
+
+It works through Pterodactyl's own Client API with a Pterodactyl user of its own, **bsp-deployer**, that can read,
+upload and move files and start and stop the game servers, and nothing else: it cannot delete a file, use SFTP or
+make an archive, and it is never on BSP-Staff-Panel itself. Its key is a variable on BSP-Staff-Panel, never in a
+file. It needs **BSP-Server Utilities 0.34.0** on every game server (each tells the panel its jars when it starts)
+and **panel 0.18.0**.
+
+1. **The grants** (if you set up the panel before 0.18.0). Once one game server has started with 0.34.0
+   (`SHOW TABLES IN bsp LIKE 'bsp_su_web_mods';` then shows one row), on `192.168.1.25` in `sudo mariadb`, one line
+   at a time, with the same `<host>` as in part 5:
+   ```sql
+   GRANT SELECT ON bsp.bsp_su_web_mods TO 'bsp_panel'@'<host>';
+   GRANT SELECT ON bsp.bsp_su_check_setup TO 'bsp_panel'@'<host>';
+   GRANT INSERT ON bsp.bsp_su_log TO 'bsp_panel'@'<host>';
+   ```
+2. **Room for the jars.** The batch waits in the panel's own folder (`mods-staging/`, up to 1.5 GB). Admin area ›
+   **Servers** › BSP-Staff-Panel › **Build Configuration** › **Disk Space**: at least `4096` MB (leave a bigger value,
+   or `0` for no limit, as it is), **Update Build Configuration**.
+3. **The user.** Pterodactyl › Admin area › **Users** › **Create New**:
+   - **Username** `bsp-deployer`, **First Name** `BSP`, **Last Name** `Deployer`.
+   - **Email**: an address of yours that no other Pterodactyl user has (a `+deployer` alias of your own works).
+   - **Administrator**: **No**. Never make it an administrator: the MODS tab refuses an administrator's key.
+   - **Password**: a long new one (`openssl rand -base64 24` on your Mac), into your private note.
+   - **Create User**.
+4. **A subuser on each game server** (the seven, and nothing else: never BSP-Staff-Panel or BlueMap's server). On
+   each game server's page (not the admin area) › **Users** › **New User**: bsp-deployer's email, then tick only:
+   - **Control**: **Console**, **Start**, **Stop**.
+   - **File**: **Create**, **Read**, **Read Content**, **Update**.
+
+   Leave everything else unticked. **Delete**, **Archive** and **SFTP** in particular make the MODS tab refuse that
+   server. **Invite User**. (Restart is harmless but unused: the tab stops and starts, never restarts.)
+5. **Its key.** In a private browser window, log in to Pterodactyl as bsp-deployer (its email and password). It sees
+   the seven game servers only. Top right, the account icon › **API Credentials**: **Description**
+   `BSP staff panel MODS tab`, **Allowed IPs** empty, **Create**. The key (`ptlc_...`) is shown once: copy it into
+   your private note. Then the same account page › **Two-Step Verification**, on, with your authenticator, so its
+   password alone cannot log in. (If your Pterodactyl requires two-step verification for every user, it must be on:
+   without it the key is refused.) Log out and close the window.
+6. **Two variables on the panel's egg** (once). Admin area › **Nests** › `Programs` › the panel's egg › **Variables** ›
+   **Create New Variable**, twice, **Create Variable** each:
+
+   | Name | Environment Variable | Default Value | Users Can View | Users Can Edit | Input Rules |
+   |---|---|---|---|---|---|
+   | `Pterodactyl address` | `PTERO_URL` | empty | ticked | **not** ticked | `nullable\|string\|max:200` |
+   | `MODS deploy key` | `PTERO_DEPLOY_KEY` | empty | **not** ticked | **not** ticked | `nullable\|string\|max:200` |
+
+   Neither is editable by users: the panel sends the key only to `PTERO_URL`, so whoever could change that address
+   could take the key.
+7. **Fill them in.** Admin area › **Servers** › BSP-Staff-Panel › **Startup**:
+   - `PTERO_URL`: the address you open Pterodactyl at **from home**, `http://` or `https://` and the machine (and a
+     port if it has one), nothing after it: for example `http://192.168.1.25`. Never an address behind Cloudflare
+     Access (the panel cannot pass its login page). To check it from `.25`:
+     `curl -s -o /dev/null -w '%{http_code}\n' -H 'Accept: application/json' <that address>/api/client` answers
+     `401` (Pterodactyl asking for a key).
+   - `PTERO_DEPLOY_KEY`: the key from step 5 (paste it; never retype it).
+
+   **Save Modifications**, then **Restart** BSP-Staff-Panel. Its console says
+   `MODS tab: Pterodactyl at http://... with PTERO_DEPLOY_KEY set`, or `MODS tab: Pterodactyl not set up: ...`
+   with the variable to fix. Never an Application API key (`ptla_`, from the admin area): the panel refuses it.
+8. **CHECK.** On the panel, as an Owner: **MODS** (on a phone: **More › Mods**) › **CHECK**. It says
+   `The key works: bsp-deployer sees 7 servers, 7 matched to a BSP server's mod list; Wings 4 of 4.` and lists each
+   server with its state and the age of its mod list, each machine's Wings, and what the key may do (it must say
+   "delete files ✗ cannot, as it should be").
+   Anything it marks red is a sentence saying what to fix (**When something does not work** has the common ones).
+9. **The first time**: one jar on one quiet server, **NEXT RESTART**, then **UNDO**; then the same with
+   **MAINTENANCE NOW**. [TESTING.md](TESTING.md) has the checks, the sections "2026-12-17: the MODS tab, ..." (SU-246
+   to SU-251, and the audit, SU-252).
+   - A jar over 95 MB (Cloudflare's limit for one upload) is refused: put it on the servers by SFTP.
+   - A jar with no mod in it (a library) is refused too: SFTP.
+   - A mod that is also in players' games is marked CLIENT: update the modpack, then **TRUST MY SETUP** in game.
+
 ## When something does not work
 | What you see | Why, and what to do |
 |---|---|
@@ -560,6 +641,18 @@ Cloudflare and passes the address's visitors to the panel. Nothing comes in thro
 | "Items need BSP-InventorySync 0.7.0" / "Teleports need BSP-Teleport (its API 2)" / "need BSP-Core 1.16.0" (the market and lottery) / "need BSP-Core 1.18.0" (a player's Bank & Market) / "Bounties need BSP-Core 1.19.0" (the Bounty Board) | that jar is missing or older on the server the panel asked (part 3) |
 | Creating the panel's server (part 6, step 3): "Could not establish a connection to the machine running this server", and Pterodactyl's log (`/var/www/pterodactyl/storage/logs/laravel-<date>.log`) says `replacePlaceholders(): Argument #2 ($configs) must be of type object, array given` (Wings' log: `could not get server configuration from remote API`) | the egg's **Configuration Files** is `[]`: make it `{}` (and **Log Configuration** too), **Save**, create the server again (part 6, step 1) |
 | An emoji is missing from the Action Log | part 5, step 5 |
+| MODS › CHECK: "The MODS tab cannot reach Pterodactyl: PTERO_URL is empty" (or `PTERO_DEPLOY_KEY`) | part 15, steps 6 and 7; restart the panel after saving |
+| MODS › CHECK: "Pterodactyl refused bsp-deployer's key (401)" or `(403)` | the key was typed wrong, deleted, or has Allowed IPs that leave the panel out: make a new one (part 15, step 5) and paste it into `PTERO_DEPLOY_KEY` |
+| MODS › CHECK: "Pterodactyl could not be asked: ..." | the panel's container cannot reach `PTERO_URL`: an address behind Cloudflare Access, an `https://` address whose certificate is self-signed (use the `http://` home-network address), or the wrong port. The `curl` in part 15, step 7 must answer `401` |
+| MODS › CHECK: "The game servers' mod lists could not be read (... command denied ...)" | the `bsp_su_web_mods` grant (part 15, step 1) |
+| MODS: no CLIENT mark on a mod that is in TRUST MY SETUP | the `bsp_su_check_setup` grant (part 15, step 1) |
+| A MODS batch's lines say the Action Log table could not be written (`INSERT command denied`) | the `bsp_su_log` grant (part 15, step 1). The files were still changed; the panel's own log has every step |
+| MODS: a server says "No mod list names this server" | it has no BSP-Server Utilities 0.34.0 yet, has not started since, or its `webPanel` is off, has no `actionKey` or no shared storage (`su status`). Once those are right, it writes its list within 30 seconds, with no restart |
+| MODS: "bsp-deployer cannot see <server>'s Pterodactyl server" | bsp-deployer is not a subuser there (part 15, step 4) |
+| MODS: "bsp-deployer lacks ..." or "has file.delete ... more than the MODS tab allows" | that server's **Users** page › bsp-deployer: tick or untick as part 15, step 4 says |
+| MODS › CHECK: a machine's Wings does not answer | the panel's container cannot reach that node's Wings at the address Pterodactyl gives (Admin area › **Nodes** › the node: **FQDN** and **Daemon Port**), or Wings is down there (`sudo systemctl status wings` on that machine) |
+| MODS: a server stays red with WAIT 5 MORE and KILL | it did not stop within 5 minutes (a mod hanging on shutdown). **WAIT 5 MORE**, or **KILL** twice (the world may lose the last minutes). The panel never kills a server by itself |
+| MODS: a server's tile says LEFT STOPPED · check /mods | a file step failed and its moves could not all be put back, so the panel did not start it. By SFTP, look at its `mods`, `mods-old/<date>/` and `mods-new/<batch>/` (the batch's lines in the Action Log name every move), put the jars as they should be, then **Start** it on Pterodactyl |
 | A staff member lost their phone | they log in with a backup code; or an Owner uses their **⋯** › **Reset authenticator**; an Owner's own: `reset-owner <email>` in the panel's console |
 | Locked out after 5 wrong tries | wait 15 minutes, or an Owner uses **⋯** › **Unlock now** |
 | `secretKey is not a key this panel made` or `signingKey is not a key this panel made` | `panel.properties` was edited or replaced: restore it from your backup (part 6, step 6) |
@@ -653,6 +746,11 @@ Cloudflare and passes the address's visitors to the panel. Nothing comes in thro
 - **Updating to panel 0.16.0 (trusted devices).** Nothing new on the game servers, no new grant and no new variable:
   the panel adds columns to its own tables `panel_sessions` and `panel_staff` in `bsp_panel` when it starts. Update the
   panel as above, then raise Cloudflare's session to `1 month` (part 8, "Set up earlier, with `1 week`?").
+- **Updating to panel 0.18.0 with BSP-Server Utilities 0.34.0 (the MODS tab).** First BSP-Server Utilities 0.34.0 on
+  every game server (it makes the table `bsp_su_web_mods` when it starts and writes its jars there; players need no new
+  modpack for it, the protocol is still 16, but put the jar in the modpack when convenient: it adds the Action Log kind
+  Mods to the in-game Logs tab). Then update the panel as above. Without part 15 the MODS tab only says what is missing;
+  everything else works as before.
 - **Times without alert emails.** On WORLDS, Admins and Owners add RESTART WINDOWS (for the scheduled restarts: the
   servers, the days, from and to in UK time), switch to MAINTENANCE (no alerts for 6 hours, then on again by itself
   with an email) or PAUSED (no alerts until someone presses RESUME ALERTS; asks first; emails when paused and resumed).

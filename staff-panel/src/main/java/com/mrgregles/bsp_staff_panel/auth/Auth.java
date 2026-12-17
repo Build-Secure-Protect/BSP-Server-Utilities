@@ -760,6 +760,46 @@ public final class Auth {
         return store.logStarting(sinceMs, "locked out", 200);
     }
 
+    /**
+     * A fresh authenticator code to confirm a MODS change (SU-250a; D1054): an authenticator code only (no backup code),
+     * never one already used (the login's step rule), wrong ones counted toward the same 15-minute lock as the login.
+     * Null when it holds, else the reason to show.
+     */
+    public String freshCode(long id, String code) throws Exception {
+        return locked(id, () -> {
+            Optional<Account> found = store.account(id).filter(x -> x.active);
+            if (found.isEmpty()) {
+                return "Log in again.";
+            }
+            Account a = found.get();
+            long now = clock.getAsLong();
+            if (a.lockedUntil > now) {
+                return "Locked after wrong codes: try again in " + Math.max(1, (a.lockedUntil - now + 59_999) / 60_000) + " min.";
+            }
+            if (a.totp == null) {
+                return "Set up your authenticator first (log out and in again).";
+            }
+            long step = Totp.verify(openSecret(a), code, now, a.totpStep);
+            if (step >= 0) {
+                a.totpStep = step;
+                a.failed = 0;
+                store.update(a);
+                return null;
+            }
+            a.failed++;
+            if (a.failed >= MAX_FAILS) {
+                a.failed = 0;
+                a.lockedUntil = now + LOCK_MS;
+                store.update(a);
+                log(a.email, "locked out for 15 minutes after " + MAX_FAILS + " wrong codes confirming a MODS change");
+                return "Wrong code " + MAX_FAILS + " times: locked for 15 minutes.";
+            }
+            store.update(a);
+            log(a.email, "gave a wrong or used code confirming a MODS change");
+            return "That code is wrong or already used: wait for the next one (" + (MAX_FAILS - a.failed) + " tr" + (MAX_FAILS - a.failed == 1 ? "y" : "ies") + " left).";
+        });
+    }
+
     /** A new authenticator secret for a setup page, and the address its QR code holds. */
     public static String[] newAuthenticator(String accountEmail) {
         String secret = Totp.newSecret();

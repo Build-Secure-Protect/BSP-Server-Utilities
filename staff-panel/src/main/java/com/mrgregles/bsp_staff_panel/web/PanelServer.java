@@ -93,6 +93,7 @@ public final class PanelServer {
     private final HttpServer http;
     private final ExecutorService pool = Executors.newFixedThreadPool(16, r -> daemon(r, "panel-http"));
     private final ScheduledExecutorService pusher = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "panel-live"));
+    private final ScheduledExecutorService modsClock = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "panel-mods-clock"));
     private final Gate gate;
     private final Auth auth;
     private final PanelStore store;
@@ -238,6 +239,249 @@ public final class PanelServer {
     public PanelServer withOffline(com.mrgregles.bsp_staff_panel.players.OfflineDesk d) {
         this.offline = d;
         return this;
+    }
+
+    private volatile com.mrgregles.bsp_staff_panel.mods.ModStage modStage;
+
+    /** The MODS tab's batch of jars (SU-247; D1043 to D1065): Owners only; a change goes to the Owners' open pages as a {@code mods} event. */
+    public PanelServer withMods(com.mrgregles.bsp_staff_panel.mods.ModStage s) {
+        this.modStage = s;
+        return this;
+    }
+
+    private volatile com.mrgregles.bsp_staff_panel.mods.ModsCheck modsCheck;
+
+    /** The MODS tab's Pterodactyl and its CHECK (SU-248; D1046). */
+    public PanelServer withModsCheck(com.mrgregles.bsp_staff_panel.mods.ModsCheck c) {
+        this.modsCheck = c;
+        return this;
+    }
+
+    /** {@code /api/mods/check} ({@code fresh}): CHECK, as {@link com.mrgregles.bsp_staff_panel.mods.ModsCheck#run} gives it. Owners only. */
+    private void modsCheckPost(HttpExchange ex, AccessJwt.Identity id, JsonObject b) throws Exception {
+        Optional<Account> me = owner(ex, id);
+        if (me.isEmpty()) {
+            return;
+        }
+        com.mrgregles.bsp_staff_panel.mods.ModsCheck c = modsCheck;
+        if (c == null) {
+            json(ex, 200, refused("The MODS tab is not set up on this panel."));
+            return;
+        }
+        JsonObject o = c.run(bool(b, "fresh"));
+        store.log(new PanelStore.LogLine(clock.getAsLong(), me.get().email, "MODS: CHECK: " + str(o, "message")));
+        json(ex, 200, o);
+    }
+
+    private volatile com.mrgregles.bsp_staff_panel.mods.ModPlanner modsPlanner;
+
+    /** The MODS tab's planner (SU-249). */
+    public PanelServer withModsPlanner(com.mrgregles.bsp_staff_panel.mods.ModPlanner p) {
+        this.modsPlanner = p;
+        return this;
+    }
+
+    /**
+     * {@code /api/mods/plan} ({@code adds}: {@code "<server>|<staged id>"} for each + ADD): the plan for the batch as it
+     * stands, read fresh from Pterodactyl. Owners only. Nothing changes on a server.
+     */
+    private void modsPlanPost(HttpExchange ex, AccessJwt.Identity id, JsonObject b) throws Exception {
+        Optional<Account> me = owner(ex, id);
+        if (me.isEmpty()) {
+            return;
+        }
+        com.mrgregles.bsp_staff_panel.mods.ModPlanner p = modsPlanner;
+        com.mrgregles.bsp_staff_panel.mods.ModsCheck c = modsCheck;
+        if (p == null || c == null || c.ptero() == null) {
+            json(ex, 200, refused(c != null && c.whyNot() != null ? "The MODS tab cannot reach Pterodactyl: " + c.whyNot() + "." : "The MODS tab is not set up on this panel."));
+            return;
+        }
+        java.util.Set<String> adds = new java.util.LinkedHashSet<>();
+        JsonElement a = b.get("adds");
+        if (a != null && a.isJsonArray()) {
+            for (JsonElement e : a.getAsJsonArray()) {
+                if (e.isJsonPrimitive() && adds.size() < 500) {
+                    adds.add(e.getAsString());
+                }
+            }
+        }
+        json(ex, 200, p.plan(adds).json());
+    }
+
+    private volatile com.mrgregles.bsp_staff_panel.mods.ModApply modsApply;
+
+    /** APPLY and UNDO (SU-250a): each step goes to the Owners' open pages as a {@code mods} event. */
+    public PanelServer withModsApply(com.mrgregles.bsp_staff_panel.mods.ModApply a) {
+        this.modsApply = a;
+        a.onChange(this::modsChanged);
+        return this;
+    }
+
+    private static java.util.Set<String> adds(JsonObject b) {
+        java.util.Set<String> adds = new java.util.LinkedHashSet<>();
+        JsonElement a = b.get("adds");
+        if (a != null && a.isJsonArray()) {
+            for (JsonElement e : a.getAsJsonArray()) {
+                if (e.isJsonPrimitive() && adds.size() < 500) {
+                    adds.add(e.getAsString());
+                }
+            }
+        }
+        return adds;
+    }
+
+    /**
+     * {@code /api/mods/apply} ({@code plan}: the plan's id as shown, {@code adds}, {@code mode} {@code next},
+     * {@code second}, {@code code}); {@code /api/mods/undo/plan}; {@code /api/mods/undo} ({@code plan}, {@code mode},
+     * {@code second}, {@code code}); {@code /api/mods/batches}. Owners only. The first press answers SURE?; the second,
+     * within 3 seconds and with a fresh authenticator code, starts the batch (D1054).
+     */
+    private void modsApplyPost(HttpExchange ex, AccessJwt.Identity id, String path, JsonObject b) throws Exception {
+        Optional<Account> me = owner(ex, id);
+        if (me.isEmpty()) {
+            return;
+        }
+        com.mrgregles.bsp_staff_panel.mods.ModApply a = modsApply;
+        com.mrgregles.bsp_staff_panel.mods.ModsCheck c = modsCheck;
+        if (a == null || c == null || c.ptero() == null) {
+            json(ex, 200, refused(c != null && c.whyNot() != null ? "The MODS tab cannot reach Pterodactyl: " + c.whyNot() + "." : "The MODS tab is not set up on this panel."));
+            return;
+        }
+        JsonObject out = switch (path) {
+            case "/api/mods/apply" -> a.apply(me.get(), str(b, "plan"), adds(b), str(b, "mode"), bool(b, "second"), str(b, "code"), auth::freshCode);
+            case "/api/mods/undo/plan" -> a.undoPlan();
+            case "/api/mods/undo" -> a.undo(me.get(), str(b, "plan"), str(b, "mode"), bool(b, "second"), str(b, "code"), auth::freshCode);
+            case "/api/mods/maintenance", "/api/mods/cancel", "/api/mods/kill", "/api/mods/wait", "/api/mods/end" -> {
+                com.mrgregles.bsp_staff_panel.mods.ModMaintenance m = a.maintenance();
+                if (m == null) {
+                    yield refused("MAINTENANCE is not set up on this panel.");
+                }
+                yield switch (path) {
+                    case "/api/mods/maintenance" -> {
+                        java.util.List<String> picked = new java.util.ArrayList<>();
+                        JsonElement sv = b.get("servers");
+                        if (sv != null && sv.isJsonArray()) {
+                            for (JsonElement e : sv.getAsJsonArray()) {
+                                if (e.isJsonPrimitive() && picked.size() < 50) {
+                                    picked.add(e.getAsString());
+                                }
+                            }
+                        }
+                        yield m.alone(me.get(), picked, bool(b, "second"), str(b, "code"), auth::freshCode);
+                    }
+                    case "/api/mods/cancel" -> m.cancel(me.get());
+                    case "/api/mods/kill" -> m.kill(me.get(), str(b, "server"), bool(b, "second"));
+                    case "/api/mods/wait" -> m.waitMore(me.get(), str(b, "server"));
+                    default -> m.endHeld(me.get());
+                };
+            }
+            default -> a.batches(5);
+        };
+        json(ex, 200, out);
+    }
+
+    private void modsChanged() {
+        for (Live l : live) {
+            if (l.account.rank == Rank.OWNER) {
+                write(l, "event: mods\ndata: {}\n\n");
+            }
+        }
+    }
+
+    /**
+     * {@code /api/mods/upload}: one jar as the request's whole body ({@code application/java-archive} or
+     * {@code application/octet-stream}), its file name in {@code X-BSP-File} (percent-encoded), never read whole into memory.
+     * The Owner is checked before a byte of the body is read; a stated size over 95 MB is refused unread.
+     */
+    private void modsUpload(HttpExchange ex, AccessJwt.Identity id) throws Exception {
+        Optional<Account> me = owner(ex, id);
+        if (me.isEmpty()) {
+            return;
+        }
+        com.mrgregles.bsp_staff_panel.mods.ModStage st = modStage;
+        if (st == null) {
+            json(ex, 200, refused("The MODS tab is not set up on this panel."));
+            return;
+        }
+        if (batchRunning()) {
+            json(ex, 200, refused(BATCH_KEPT));
+            return;
+        }
+        String name;
+        try {
+            String h = ex.getRequestHeaders().getFirst("X-BSP-File");
+            name = h == null ? "" : java.net.URLDecoder.decode(h, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException bad) {
+            name = "";
+        }
+        long length = -1;
+        String cl = ex.getRequestHeaders().getFirst("Content-Length");
+        if (cl != null) {
+            try {
+                length = Long.parseLong(cl.trim());
+            } catch (NumberFormatException bad) {
+                length = -1;
+            }
+        }
+        if (length > com.mrgregles.bsp_staff_panel.mods.ModStage.MAX_JAR) {
+            json(ex, 413, refused((com.mrgregles.bsp_staff_panel.mods.ModStage.goodName(name) ? name : "The jar") + com.mrgregles.bsp_staff_panel.mods.ModStage.TOO_BIG));
+            return;
+        }
+        com.mrgregles.bsp_staff_panel.mods.ModStage.Staged s;
+        try (InputStream in = ex.getRequestBody()) {
+            s = st.upload(me.get().mcName, name, length, in);
+        } catch (com.mrgregles.bsp_staff_panel.mods.JarReader.Refused r) {
+            store.log(new PanelStore.LogLine(clock.getAsLong(), me.get().email, "MODS: a jar upload was refused: " + r.getMessage()));
+            json(ex, r.getMessage().endsWith(com.mrgregles.bsp_staff_panel.mods.ModStage.TOO_BIG) ? 413 : 200, refused(r.getMessage()));
+            return;
+        }
+        store.log(new PanelStore.LogLine(clock.getAsLong(), me.get().email, "MODS: staged " + s.file() + " (" + String.join(", ",
+                s.mods().stream().map(m -> m.id() + " " + m.version()).toList()) + "; SHA-1 " + s.sha1() + ")"));
+        JsonObject o = ok();
+        o.add("jar", s.json(com.mrgregles.bsp_staff_panel.mods.ModStage.KEEP_MS));
+        json(ex, 200, o);
+        modsChanged();
+    }
+
+    private static final String BATCH_KEPT = "A batch is running: the staged jars stay as they are until it ends.";
+
+    /** Whether a MODS batch runs: its staged jars are not changed meanwhile (SU-252). */
+    private boolean batchRunning() {
+        com.mrgregles.bsp_staff_panel.mods.ModApply a = modsApply;
+        return a != null && a.running() != 0;
+    }
+
+    /** {@code /api/mods/staged} the batch; {@code /api/mods/unstage} ({@code id}) takes one jar out of it. Owners only. */
+    private void modsPost(HttpExchange ex, AccessJwt.Identity id, String path, JsonObject b) throws Exception {
+        Optional<Account> me = owner(ex, id);
+        if (me.isEmpty()) {
+            return;
+        }
+        com.mrgregles.bsp_staff_panel.mods.ModStage st = modStage;
+        if (st == null) {
+            json(ex, 200, refused("The MODS tab is not set up on this panel."));
+            return;
+        }
+        if (path.equals("/api/mods/unstage")) {
+            if (batchRunning()) {
+                json(ex, 200, refused(BATCH_KEPT));
+                return;
+            }
+            String jar = str(b, "id");
+            String file = st.list().stream().filter(x -> x.id().equals(jar)).map(com.mrgregles.bsp_staff_panel.mods.ModStage.Staged::file).findFirst().orElse(null);
+            if (file == null || !st.remove(jar)) {
+                json(ex, 200, refused("That jar is no longer in the batch."));
+                return;
+            }
+            store.log(new PanelStore.LogLine(clock.getAsLong(), me.get().email, "MODS: took " + file + " out of the batch"));
+            modsChanged();
+        }
+        JsonObject o = ok();
+        JsonArray jars = new JsonArray();
+        st.list().forEach(x -> jars.add(x.json(com.mrgregles.bsp_staff_panel.mods.ModStage.KEEP_MS)));
+        o.add("jars", jars);
+        o.addProperty("maxJar", com.mrgregles.bsp_staff_panel.mods.ModStage.MAX_JAR);
+        json(ex, 200, o);
     }
 
     /**
@@ -412,6 +656,26 @@ public final class PanelServer {
         http.start();
         pusher.scheduleWithFixedDelay(this::push, 1, 1, TimeUnit.SECONDS);
         pusher.scheduleWithFixedDelay(this::pushChat, 250, 250, TimeUnit.MILLISECONDS);
+        modsClock.scheduleWithFixedDelay(() -> { // maintenance's clock (SU-250b), its own thread: Pterodactyl never holds up the live pages (SU-252)
+            try {
+                com.mrgregles.bsp_staff_panel.mods.ModApply a = modsApply;
+                if (a != null && a.maintenance() != null) {
+                    a.maintenance().tick();
+                }
+            } catch (RuntimeException e) {
+                System.err.println("[panel] MODS maintenance: " + e);
+            }
+        }, 1, 1, TimeUnit.SECONDS);
+        pusher.scheduleWithFixedDelay(() -> { // staged jars past their 24 hours leave the disk even with no page open (SU-247)
+            try {
+                com.mrgregles.bsp_staff_panel.mods.ModStage st = modStage;
+                if (st != null && !batchRunning() && st.sweep() > 0) { // never a jar a running batch still needs
+                    modsChanged();
+                }
+            } catch (RuntimeException e) {
+                System.err.println("[panel] MODS sweep: " + e);
+            }
+        }, 1, 10, TimeUnit.MINUTES);
         return this;
     }
 
@@ -421,6 +685,7 @@ public final class PanelServer {
 
     public void stop() {
         pusher.shutdownNow();
+        modsClock.shutdownNow();
         live.forEach(this::close);
         http.stop(0);
         pool.shutdownNow();
@@ -445,7 +710,13 @@ public final class PanelServer {
                 return;
             }
             String path = ex.getRequestURI().getPath(), method = ex.getRequestMethod();
-            if (method.equals("POST")) {
+            if (method.equals("POST") && path.equals("/api/mods/upload")) {
+                if (!sameSiteUpload(ex)) {
+                    text(ex, 403, "Refused: not sent from the panel's own page.");
+                    return;
+                }
+                modsUpload(ex, id);
+            } else if (method.equals("POST")) {
                 if (!sameSite(ex)) {
                     text(ex, 403, "Refused: not sent from the panel's own page.");
                     return;
@@ -486,6 +757,16 @@ public final class PanelServer {
         String type = h.getFirst("Content-Type");
         return "1".equals(h.getFirst("X-BSP")) && origin != null && origin.equals(publicUrl)
                 && type != null && type.toLowerCase(Locale.ROOT).startsWith("application/json");
+    }
+
+    /** The jar upload's own check (SU-247): as {@link #sameSite}, but its body is the jar itself, not JSON. */
+    private boolean sameSiteUpload(HttpExchange ex) {
+        Headers h = ex.getRequestHeaders();
+        String origin = h.getFirst("Origin");
+        String type = h.getFirst("Content-Type");
+        String t = type == null ? "" : type.toLowerCase(Locale.ROOT);
+        return "1".equals(h.getFirst("X-BSP")) && origin != null && origin.equals(publicUrl)
+                && (t.startsWith("application/java-archive") || t.startsWith("application/octet-stream"));
     }
 
     private Optional<Account> session(HttpExchange ex, AccessJwt.Identity id) throws Exception {
@@ -635,6 +916,11 @@ public final class PanelServer {
             case "/api/room/say", "/api/room/delete", "/api/messages/send", "/api/messages/read", "/api/messages/delete" -> talk(ex, id, path, body);
             case "/api/notes/add", "/api/notes/edit", "/api/notes/delete", "/api/tags/put", "/api/tags/take", "/api/tags/edit", "/api/tags/remove" -> notesPost(ex, id, path, body);
             case "/api/maps/set" -> mapsSet(ex, id, body);
+            case "/api/mods/staged", "/api/mods/unstage" -> modsPost(ex, id, path, body); // SU-247
+            case "/api/mods/check" -> modsCheckPost(ex, id, body); // SU-248
+            case "/api/mods/plan" -> modsPlanPost(ex, id, body); // SU-249
+            case "/api/mods/apply", "/api/mods/undo/plan", "/api/mods/undo", "/api/mods/batches", "/api/mods/maintenance", "/api/mods/cancel", "/api/mods/kill",
+                 "/api/mods/wait", "/api/mods/end" -> modsApplyPost(ex, id, path, body); // SU-250a, SU-250b
             default -> text(ex, 404, "Not found.");
         }
     }

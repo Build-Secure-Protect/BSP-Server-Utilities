@@ -2,7 +2,15 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.34.0] - 2026-12-17
+
+The game servers' side of the staff panel's MODS tab (SU-246, audited in two rounds in SU-252). The client's network protocol is unchanged (16), so players need no new jar: only the game servers update (put it in the modpack when convenient, for the Action Log kind's name in the Logs tab). Use it with staff panel 0.18.0.
+
+### Added
+- The mod list for the staff panel's MODS tab (SU-246; D1043, D1044): each time the server starts, every jar directly in its `mods` folder (never one inside another jar, in a folder below, or from elsewhere) with its file name, size, time and the mods it holds (id and version as Forge loaded them) is written as this server's row in the new shared table `<prefix>web_mods`, signed like the panel's snapshots, with Pterodactyl's id for the server (`P_SERVER_UUID`) so the panel can find it there. The snapshot says `modList` once this start's row is written. Only while the web panel is on here, with shared storage and the action key.
+- A maintenance countdown the staff panel can start before it stops a server (SU-246; D1048, D1062, D1063): the panel's action `maintenance_warning`, for Owners only, gives everyone on the server 60 seconds, with a gold title "Server going down" and "Maintenance in N s: please leave now" under it, and the same in chat, at 60, 30, 5, 4, 3, 2 and 1 seconds. The server never stops itself; the panel stops it when the countdown ends. `maintenance_cancel` ends it early and tells the players the server is staying up. The snapshot carries `maintenanceUntil` while it runs.
+- A "Mods" kind in the Action Log (staff only), for the countdowns and the panel's MODS steps (D1055).
+- From the audit (SU-252): jars in `mods` that hold no mod at all (libraries, with no `mods.toml`) are in the list with no mods, so the panel knows them without reading them; a jar Forge passed over that has a `mods.toml` stays out, for the panel to read. A list whose write failed (the database away at start) is tried again every 30 seconds until it is in, and one not written at start because the panel was off here or had no key is written within 30 seconds of both being set, with no restart. A server renamed on the same Pterodactyl server has its old name's row removed (the log says so). A countdown cut off by the server stopping ends with it, and the Action Log's end line says only that it ended.
 
 ## [0.33.0] - 2026-12-17
 

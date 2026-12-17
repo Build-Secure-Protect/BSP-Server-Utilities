@@ -159,6 +159,10 @@ public final class JdbcStore implements PanelStore {
                     + " by_name VARCHAR(32) NOT NULL, at_ms BIGINT NOT NULL) DEFAULT CHARSET=utf8mb4"); // SU-179: restart windows
             st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "panel_alert_mode (id INT NOT NULL PRIMARY KEY, mode VARCHAR(12) NOT NULL,"
                     + " since_ms BIGINT NOT NULL, until_ms BIGINT NOT NULL, by_name VARCHAR(32) NOT NULL) DEFAULT CHARSET=utf8mb4"); // SU-179: maintenance, pause
+            st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "panel_mods_batches (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, at_ms BIGINT NOT NULL,"
+                    + " by_name VARCHAR(32) NOT NULL, kind VARCHAR(16) NOT NULL, state VARCHAR(16) NOT NULL, journal MEDIUMTEXT NOT NULL, undo_of BIGINT NOT NULL)"
+                    + " DEFAULT CHARSET=utf8mb4"); // SU-250a: the MODS tab's journal
+            st.executeUpdate("ALTER TABLE " + prefix + "panel_mods_batches MODIFY kind VARCHAR(16) NOT NULL"); // "maintenance" (SU-252)
         }
     }
 
@@ -517,6 +521,94 @@ public final class JdbcStore implements PanelStore {
             ps.setString(5, payload);
             ps.executeUpdate();
         }
+    }
+
+    @Override
+    public synchronized long insertModsBatch(ModsBatchRow row) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("INSERT INTO " + prefix + "panel_mods_batches (at_ms, by_name, kind, state, journal, undo_of) VALUES (?, ?, ?, ?, ?, ?)",
+                Statement.RETURN_GENERATED_KEYS)) {
+            ps.setLong(1, row.atMs());
+            ps.setString(2, row.byName());
+            ps.setString(3, row.kind());
+            ps.setString(4, row.state());
+            ps.setString(5, row.journal());
+            ps.setLong(6, row.undoOf());
+            ps.executeUpdate();
+            try (ResultSet k = ps.getGeneratedKeys()) {
+                k.next();
+                return k.getLong(1);
+            }
+        }
+    }
+
+    @Override
+    public synchronized void updateModsBatch(long id, String state, String journal) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("UPDATE " + prefix + "panel_mods_batches SET state = ?, journal = ? WHERE id = ?")) {
+            ps.setString(1, state);
+            ps.setString(2, journal);
+            ps.setLong(3, id);
+            ps.executeUpdate();
+        }
+    }
+
+    @Override
+    public synchronized List<ModsBatchRow> modsBatches(int limit) throws SQLException {
+        List<ModsBatchRow> out = new ArrayList<>();
+        try (PreparedStatement ps = conn().prepareStatement("SELECT id, at_ms, by_name, kind, state, journal, undo_of FROM " + prefix + "panel_mods_batches ORDER BY id DESC LIMIT ?")) {
+            ps.setInt(1, limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.add(new ModsBatchRow(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6), rs.getLong(7)));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** BSP-Server Utilities' console colour (its {@code ActionLog.CONSOLE_COLOUR}). */
+    private static final int CONSOLE_COLOUR = 0x9AA3B5;
+
+    @Override
+    public synchronized void insertActionLog(String uid, long atMs, String server, String actor, String text) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("INSERT IGNORE INTO " + shared + "log (uid, at_ms, server, actor_id, actor, role_group, role_label, colour, kind, text)"
+                + " VALUES (?, ?, ?, '', ?, 'console', ?, ?, 'mods', ?)")) {
+            ps.setString(1, uid);
+            ps.setLong(2, atMs);
+            ps.setString(3, server);
+            ps.setString(4, actor);
+            ps.setString(5, actor);
+            ps.setInt(6, CONSOLE_COLOUR);
+            ps.setString(7, text);
+            ps.executeUpdate();
+        }
+    }
+
+    @Override
+    public synchronized String trustedSetup() throws SQLException {
+        try (Statement st = conn().createStatement(); ResultSet rs = st.executeQuery("SELECT setup FROM " + shared + "check_setup WHERE id = 1")) {
+            return rs.next() ? rs.getString(1) : null;
+        } catch (SQLException e) {
+            if (e.getMessage() != null && e.getMessage().contains("doesn't exist")) {
+                return null; // no game server has kept a setup yet
+            }
+            throw e;
+        }
+    }
+
+    @Override
+    public synchronized List<WebModsRow> webMods() throws SQLException {
+        List<WebModsRow> out = new ArrayList<>();
+        try (Statement st = conn().createStatement(); ResultSet rs = st.executeQuery("SELECT server, at_ms, mods FROM " + shared + "web_mods")) {
+            while (rs.next()) {
+                out.add(new WebModsRow(rs.getString(1), rs.getLong(2), rs.getString(3)));
+            }
+        } catch (SQLException e) {
+            if (e.getMessage() != null && e.getMessage().contains("doesn't exist")) {
+                return out; // no game server on 0.34.0 or newer has started yet
+            }
+            throw e;
+        }
+        return out;
     }
 
     @Override

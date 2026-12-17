@@ -94,6 +94,7 @@ public class BSPServerUtilities {
             RulesService.onServerStarted(e.getServer());
             StaffDirectory.onServerStarted(e.getServer());
             com.mrgregles.bsp_server_utilities.log.ActionLog.onServerStarted(e.getServer());
+            com.mrgregles.bsp_server_utilities.web.WebMods.onServerStarted(e.getServer()); // the MODS tab's list of this server's jars (SU-246)
             com.mrgregles.bsp_server_utilities.afk.AfkService.onServerStarted(e.getServer());
             com.mrgregles.bsp_server_utilities.chunks.ChunkService.onServerStarted(e.getServer());
             com.mrgregles.bsp_server_utilities.despawn.DespawnService.onServerStarted(e.getServer());
@@ -122,6 +123,8 @@ public class BSPServerUtilities {
             com.mrgregles.bsp_server_utilities.support.SupportChat.onServerStopping(e.getServer().getPlayerList().getPlayers());
             com.mrgregles.bsp_server_utilities.steals.StealRecorder.onServerStopping(); // waiting steal rows: one last try, the count said
             com.mrgregles.bsp_server_utilities.players.LastSeen.onServerStopping(e.getServer().getPlayerList().getPlayers()); // everyone here logged out now (SU-114)
+            com.mrgregles.bsp_server_utilities.web.WebMods.onServerStopping();
+            com.mrgregles.bsp_server_utilities.web.WebMaintenance.onServerStopping(); // a countdown cut off ends with the server
             Storage.stop();
         });
         MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStoppedEvent e) -> com.mrgregles.bsp_server_utilities.despawn.DespawnService.onServerStopped());
@@ -205,6 +208,8 @@ public class BSPServerUtilities {
                 com.mrgregles.bsp_server_utilities.tutorial.TutorialRunner.tick(e.getServer());
                 com.mrgregles.bsp_server_utilities.tutorial.PathRecorder.tick(e.getServer());
                 com.mrgregles.bsp_server_utilities.web.WebAgent.tick(e.getServer());
+                com.mrgregles.bsp_server_utilities.web.WebMaintenance.tick(e.getServer()); // the MODS tab's countdown titles (SU-246)
+                com.mrgregles.bsp_server_utilities.web.WebMods.tick(); // a mod list whose write failed, again (SU-252)
                 com.mrgregles.bsp_server_utilities.web.ProxyKick.tick(e.getServer());
                 com.mrgregles.bsp_server_utilities.web.WebNotes.tick(e.getServer());
                 com.mrgregles.bsp_server_utilities.web.WebBans.tick(e.getServer()); // the bans in force: read at start and every minute

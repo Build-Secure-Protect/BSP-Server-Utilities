@@ -423,7 +423,7 @@ public final class ServerWatch {
                     a.lastHeard = w.heardAt;
                     a.players = w.players;
                     a.mspt = w.mspt;
-                    a.emailNote = "no email: inside its restart window";
+                    a.emailNote = quiet != null && quiet.modsSince(w.server) > 0 ? "no email: in maintenance (MODS)" : "no email: inside its restart window";
                     w.windowAlert = a;
                     saver.save(a.row());
                 }
@@ -678,6 +678,10 @@ public final class ServerWatch {
                 s.addProperty("state", w.alert.kind.name());
                 s.addProperty("since", w.alert.since);
                 s.addProperty("port", w.alert.port.name());
+            } else if (quiet != null && quiet.modsSince(w.server) > 0) { // D1057: in maintenance (MODS)
+                s.addProperty("state", "MODS");
+                s.addProperty("since", quiet.modsSince(w.server));
+                s.addProperty("down", w.windowAlert != null);
             } else if (w.windowEnd > 0) {
                 s.addProperty("state", "WINDOW");
                 s.addProperty("since", w.windowAlert != null ? w.windowAlert.since : w.heardAt);

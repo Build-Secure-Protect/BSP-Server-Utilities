@@ -1,6 +1,155 @@
 # BSP staff web panel: changelog
 
-## [Unreleased]
+## [0.18.0] - 2026-12-17
+
+The MODS tab (SU-247 to SU-252): Owners update mod jars on the game servers through Pterodactyl's Client API, with bsp-deployer's key, one plan for the whole network, two presses and a fresh authenticator code, old jars moved to `/mods-old/<date>/` and never deleted, UNDO for the last update, and maintenance mode (alerts paused, the in-game countdown, Pterodactyl's stop, the files, start, alerts back on when the server is heard). Needs BSP-Server Utilities 0.34.0 on the game servers for their mod lists, two new variables (`PTERO_URL`, `PTERO_DEPLOY_KEY`) and three grants: the setup guide's part 15. Without them the tab only says what is missing, and everything else works as before. Audited before release in two rounds of three independent reviews (the game server side, the panel's server side, and the page).
+
+### Added
+- The MODS tab's batch of jars (SU-247; D1043 to D1065). Owners only.
+  - **The upload** (`/api/mods/upload`): one jar per request, the jar itself as the body (`application/java-archive` or `application/octet-stream`), its file name in `X-BSP-File` (percent-encoded). The same checks as every POST (`X-BSP`, the panel's `Origin`), the Owner checked before a byte is read. Streamed to disk, never held whole in memory.
+  - **Over 95 MB** (Cloudflare's limit is 100 MB): a stated size is refused unread with "<name> is over 95 MB, Cloudflare's limit for one upload. Put it on the servers by SFTP instead.", and a body that runs past it is cut off with the same message.
+  - **The jar reader:** the mod ids and versions of the `[[mods]]` tables in `META-INF/mods.toml` (a small reader of the TOML `mods.toml` uses: dependency tables, comments and text in long descriptions are never taken for a mod); `${file.jarVersion}` from the manifest's `Implementation-Version`, or Forge's `0.0NONE`; a missing version is Forge's `1`; the SHA-1.
+  - **Refused, with the reason:** no `mods.toml` or no `[[mods]]` (use SFTP for libraries and other files), not a zip, a mod id Forge would not accept or listed twice, a broken `mods.toml`, one over 256 KB, a name that is not a plain `.jar` file name, a jar already in the batch (by name or by content), a jar sharing a mod id with one already in the batch, a second upload while one is in progress, more than 40 jars or 1.5 GB in the batch, an upload that stopped part way.
+  - **The batch:** one for the network, in `mods-staging/` beside the panel's jar (a temporary folder in `--demo`), kept across restarts. A jar leaves it when an Owner takes it out (`/api/mods/unstage`), when the batch is applied (SU-250), or 24 hours after its upload (checked every 10 minutes). Only the batch's own files are ever touched in the folder.
+  - `/api/mods/staged` lists the batch (file, size, SHA-1, mod ids and versions, who, when, until when). A change goes to the Owners' open pages as a `mods` event.
+  - The panel's log has each upload ("MODS: staged …" with the mod ids, versions and SHA-1), each refusal and each jar taken out.
+- The MODS tab's way to Pterodactyl (SU-248; D1043, D1046, D1047):
+  - **Two variables** on BSP-Staff-Panel, read only from the environment and never printed: `PTERO_URL` (the Pterodactyl panel's home-network address, `http(s)://host[:port]` and nothing after it) and `PTERO_DEPLOY_KEY` (bsp-deployer's Client API key). An Application API key (`ptla_`) is refused: it acts as an administrator. The console says at start whether they are set (naming variables, never the key).
+  - **The client** (`java.net.http`, no new library): the servers the key sees with its permissions on each, a folder's listing, a server's state, a jar downloaded or uploaded through Wings' signed addresses, a jar moved, a folder made, start, stop and kill (never restart), a console command, and whether a node's Wings answers. The key goes only to `PTERO_URL`, never to Wings; redirects are not followed; answers are read to at most 8 MB.
+  - **Refused before anything is sent:** every path outside the MODS tab's places. Only jars directly in `/mods` and folders in `/mods-old/` and `/mods-new/` can be listed, read or moved; uploads go only into `/mods-new/`; folders are made only there. Nothing in the panel can delete a file.
+  - **CHECK** (`/api/mods/check`, Owners only, set CG R6), with one answer kept for 10 seconds:
+    - the servers the key sees, each matched to a BSP server by the Pterodactyl UUID in its signed mod list (`web_mods`), with its state and the age of its list;
+    - whether each node's Wings answers (a tunnel's 5xx for a Wings that is down counts as not answering);
+    - what the key may do.
+    - **A problem that stops the MODS tab on that server:** a permission it needs missing; file delete, SFTP or archive given; the key of the server's owner or of an administrator.
+    - **A warning only:** other permissions it doesn't use, or a server no mod list names.
+    - Also listed: BSP servers whose Pterodactyl server the key can't see, and mod lists left out because their signature doesn't hold.
+    - Each CHECK is in the panel's log.
+  - **The mod lists** are read from the shared `web_mods` table. A row is kept only when it is signed with the action key and signed for its own server.
+  - **The demo** has a made-up Pterodactyl with the network's seven servers on four machines: Stormfall has no mod list, and Moongrove is off with a two-day-old list.
+- The MODS tab's plan (SU-249; the brief, D1045, D1050, D1051, D1053), `/api/mods/plan` (Owners only; `adds` lists each + ADD as `"<server>|<staged id>"`). Planning reads and never changes anything.
+  - **Per server:** which jars move out of `/mods` to `/mods-old/<date>/`, and which staged jars go in. The steps are: make `/mods-new/<batch>/`, upload there, move the old jars out, then move the new ones in.
+    - A staged jar replaces every jar that shares one of its mod ids.
+    - A mod the server lacks is offered, and goes on only when added.
+    - A jar already there with the same name and size is left alone.
+    - When an old jar bundles mods the new jar doesn't have, the plan says those mods will be gone.
+  - **The folders:** `/mods-old/2026-12-17`, then `-2` for a second update that day, picked so that no server in the plan already has it. Uploads go to `/mods-new/<date>-<6 hex>` (below).
+  - **Jars newer than a server's mod list** (or whose size changed since it was written) are downloaded and read for their mod ids, at most 30 per plan. Each is remembered by name, size and time, so it is read only once, and the downloaded copy is deleted at once. Library jars (no `[[mods]]`) count as no mod.
+  - **Only top-level `.jar` files count.** Every other file and folder in `/mods` is left alone and never appears in a step.
+  - **Refused on a server, and nothing can be applied until it is fixed:**
+    - two jars with one mod id left after the plan;
+    - a new jar's name taken by a file or folder the plan doesn't move;
+    - a jar that can't be read on a server the plan changes (on a server it doesn't change, a note);
+    - an old jar whose name the tab can't move;
+    - a step outside the jars the plan names (the last check before showing).
+  - **Left out, with the reason, while the rest goes ahead:**
+    - no mod list;
+    - the key not allowed to change files there (CHECK's rule);
+    - `/mods` that can't be listed;
+    - a mod list naming a server the key can't see, or one not run by Pterodactyl.
+  - **For each server:** its state and the age of its mod list (an offline server's included). A server that is off still gets its files (D1061).
+  - **Mods also in players' games:** each staged mod in TRUST MY SETUP (`check_setup`), with the setup's version and whether its file is this one.
+  - **Each plan has a fingerprint** of its steps and choices. APPLY goes ahead only when the plan is still the one approved. The upload folder is named after the day and the batch's jars (`/mods-new/2026-12-17-<6 hex>`), not the time, so planning again at APPLY gives the same plan.
+- APPLY and UNDO (SU-250a; D1050, D1052, D1054, D1055, D1058), for the next restart or with maintenance mode (below). Routes: `/api/mods/apply`, `/api/mods/undo/plan`, `/api/mods/undo` and `/api/mods/batches`, all Owners only.
+  - **Two presses** (D1054): the first answers SURE?; the second must come within 3 seconds, with a fresh authenticator code. The panel allows 2 seconds more for the network.
+    - The code is an authenticator code only (no backup codes) and never one already used.
+    - Wrong codes count toward the login's 15-minute lock and are in the panel's log.
+    - The plan is made again at each press and must still be the one on the screen.
+  - **A batch at a time,** in the background, one server after another, following the plan's steps (D1050): upload to `/mods-new`, check the size there, move the old jars to `/mods-old/<date>/`, move the new ones into `/mods`.
+    - No server is started, stopped or sent a command, and nothing is ever deleted.
+    - Once every server is done, the staged batch is cleared.
+  - **A step that fails** puts that server back as it was (its moves undone in reverse; the upload stays in `/mods-new`) and stops the batch. Servers already done stay done. An upload that didn't arrive whole is caught before anything moves. A failed batch keeps its jars staged, to try again.
+  - **The journal:** each batch and every step as it is done, in the panel's own database (new table `panel_mods_batches`). A batch the panel's stop cut short is marked interrupted at the next start, and its journal shows where each server stopped.
+  - **The Action Log** (D1055): every upload and move, then a summary per server ("mods updated: old → new; takes effect at the next restart"), and any failure.
+    - Each entry is written as "<Owner> (panel)", kind Mods, against the server it changed.
+    - It goes into the shared `log` table and to every server as the same `log` notice the servers send each other, so it shows in game at once.
+    - It also goes in the panel's log.
+    - If an entry fails to write, the journal says so, and the batch is never stopped half-way for it.
+  - **UNDO** (D1052, set CG R8) is for the last APPLY only.
+    - On each server it changed, the new jars go to `<its /mods-old folder>/undone/` and the old jars come back.
+    - A server whose files changed since is refused (a jar changed or gone, a file back in `/mods`, a name already in `undone/`), and the others go ahead.
+    - It uses the same two presses and a fresh code, and the APPLY's batch is marked undone or partly undone.
+- Maintenance mode (SU-250b; D1048, D1049, D1057 to D1063). It's MAINTENANCE NOW for APPLY and UNDO, and MAINTENANCE on its own (`/api/mods/maintenance`, with `/api/mods/cancel`, `/api/mods/kill`, `/api/mods/wait` and `/api/mods/end`), all Owners only.
+  - **Alerts paused** for the batch's servers only (D1057). The rest of the network still alerts. The Alerts page shows them as MODS, "In maintenance (MODS) since …", and their grey rows say "no email: in maintenance (MODS)". The network-wide ON, MAINTENANCE and PAUSED are unchanged. The pause is kept in memory only, so a panel restart turns those alerts back on.
+  - **One countdown** (D1063): each running server gets `maintenance_warning`, its own titles at 60, 30 and 5 to 1 seconds. A server whose action doesn't answer gets the same words by console at the same marks (D1047), and a late tick shows only the newest mark.
+  - **Then Pterodactyl's stop**, polled every 3 seconds. The files start once every server has stopped (or is stuck), then each stopped server gets its files, then Pterodactyl's start, never restart (D1049).
+  - **Live again** (D1060): when the server's Server Utilities snapshot is heard after its start, its alerts come back on. If it isn't heard within 15 minutes, they come back on anyway, and if it's still down the normal checks and NOT BACK alert follow.
+  - **A server already off** gets no warning, no stop and no start. Its files change and it stays off (D1061).
+  - **A server that hasn't stopped after 5 minutes** waits with its alerts paused for KILL (two presses) or WAIT 5 MORE, while the others go on (D1059). The panel never kills on its own. After KILL, its files and its start follow.
+  - **CANCEL during the countdown** (D1062):
+    - each server's own countdown is cancelled (`maintenance_cancel`), and console-warned servers are told by console;
+    - nothing is stopped and no files change;
+    - alerts come back on, the batch is "cancelled", and its jars stay staged.
+    - After the stop has been sent, CANCEL is refused.
+  - **A file failure** puts that server back. The later servers' files aren't changed, but every stopped server is still started, and the batch is "failed".
+  - **MAINTENANCE on its own:**
+    - pick servers by name (each must be matched by its mod list, and bsp-deployer must be allowed to stop and start it);
+    - two presses and a fresh code, then the countdown and the stop;
+    - the servers are held until END MAINTENANCE, which starts them;
+    - no files change.
+  - **Every step is in the journal and the Action Log:** the warning (by titles or by console), stop sent, stopped, not stopped (with KILL or WAIT 5 MORE), KILL sent by whom, held, start sent, live again or not heard, stays off, cancelled.
+  - **The clock** is the panel's once-a-second tick, and the feed's snapshots tell it a server is live.
+- The MODS tab's page (SU-251; D1056, D1064, D1065, set CG layout C).
+  - **Where it sits:** on a computer, after STAFF for Owners only. On a phone it's in More › Mods, and the bottom bar keeps its six tabs.
+  - **The header:**
+    - the Pterodactyl chip ("Pterodactyl · 7 servers · Wings 4 of 4", gold or red when CHECK finds a problem);
+    - CHECK and MAINTENANCE;
+    - UNDO with the last batch's date, when there's one to undo.
+  - **The jar strip:**
+    - + JARS uploads one or more jars, one at a time, with progress;
+    - a chip per staged jar shows its mod id and version, with CLIENT for a mod in players' games or "server" otherwise; tap it for its drawer, ✕ takes it out;
+    - a refused jar stays as a red chip with its reason until dismissed. Over 95 MB is refused before it's sent.
+  - **The plan's tiles,** one per server:
+    - each change as "create 0.5.1.f → 0.5.1.j" (the old version from the server's mod list), or "+ 1.10.73 (added)";
+    - + ADD for a mod it lacks, and ✓ ADDED to skip it again;
+    - its players online or "off";
+    - an offline server's mod list and its age ("stays off");
+    - notes (jars read now, a bundle's lost mods);
+    - a left-out server greyed with its reason, a refused one in red with its reason.
+  - **A summary tile:** the plan's message and the gold line for mods in players' games.
+  - **The APPLY bar** (fixed above the tab bar on a phone):
+    - MAINTENANCE NOW or NEXT RESTART (the names only on a phone);
+    - the code box;
+    - APPLY · n, then SURE? APPLY within 3 seconds.
+  - **While a batch runs:**
+    - the countdown and CANCEL, or a FILES strip ("Stopped a of b · files c of d · live again e of f") with a progress bar and END MAINTENANCE for held servers;
+    - each tile's steps (WARNING, STOP, FILES n/m, START with its time left, LIVE) with its state;
+    - WAIT 5 MORE and KILL (two presses) on a server that hasn't stopped;
+    - the last five steps from the journal.
+    - The page reads again on each `mods` event and every 3 seconds, and the countdown moves every second.
+  - **After a batch:** the result per server, and the LAST UPDATE bar with UNDO.
+  - **The drawers:**
+    - a jar (R5): ids, version, size, SHA-1, who and when, when it leaves the batch, TRUST MY SETUP's copy, where it goes, + ADD, REMOVE FROM THE BATCH;
+    - CHECK (R6): servers matched with problems and warnings, unseen and left-out lists, Wings per machine, what the key may do;
+    - MAINTENANCE (R7): pick servers, the code, START MAINTENANCE · n;
+    - UNDO (R8): what goes back on each server or why it's refused, the choice, the code, UNDO.
+  - **Alerts page:** a server in MODS maintenance shows "In maintenance (MODS) since …" (from SU-250b).
+  - **The plan's tiles show old versions:** each old jar in the plan carries its version from the mod list (`version`).
+  - **The demo** uses the demo feed's server names, so tiles show their player counts. Sanctuary is the server that's off.
+
+- The audit's fixes (SU-252), before release:
+  - **KILL works:** every SURE? key keeps its armed state across the page's redraw each second (KILL could never get its second press). The page is never redrawn under a finger, and CANCEL, WAIT 5 MORE and END MAINTENANCE send once on a double tap.
+  - **A server whose put-back failed is left stopped, never started** with `/mods` half changed: LEFT STOPPED on its tile, alerts back on, and a line saying to check `/mods` by SFTP.
+  - **A move whose answer was lost** (a timeout, a proxy's 5xx) is checked against the server's listing: made, it counts as done; not made, the server is put back. Putting back checks the same way. A 429 from Pterodactyl is tried once more after the wait it asks for.
+  - **A stop that could not be sent** is sent again every 3 seconds while the server waits, instead of offering KILL at once; WAIT 5 MORE sends the stop again too.
+  - **CANCEL** also cancels a server's own countdown when its answer was lost (it was warned by console too).
+  - **A server that was off** and was started during the countdown keeps its files as they are and is left running.
+  - **SURE?'s 3 seconds run from when the Owner sees SURE?:** the first press is timed after the plan is read again, the second when it arrives, so a slow Pterodactyl no longer makes APPLY, UNDO or START MAINTENANCE impossible to confirm. The choice of MAINTENANCE NOW or NEXT RESTART is part of what the first press approved.
+  - **MAINTENANCE on its own is saved:** the journal's kind column held 8 characters, and "maintenance" has 11 (the table is widened at start).
+  - **Maintenance's clock runs on its own thread,** so Pterodactyl never holds up the live pages, and the console's countdown lines are sent off the clock's lock, so CANCEL never waits for them. The journal is changed and saved under one lock by the clock and the file steps.
+  - **The staged jars stay as they are while a batch runs:** uploads and REMOVE are refused, and the 24-hour clean-up waits (whoever reads the batch). APPLY waits for a jar still uploading.
+  - **Two mod lists on one Pterodactyl server** (a server renamed): the newest is used.
+  - **Second round (SU-252):**
+    - **UNDO looks past a cancelled batch** and MAINTENANCE on its own (they changed no file), so the APPLY before them can still be undone.
+    - **UNDO refuses a server where jars were added to `/mods` since the APPLY** (the batch now keeps `/mods` as it left it), since bringing old jars back could leave two copies of a mod.
+    - **"Partly done":** a server that was off and was started during the countdown gets nothing, so the batch is not "done" and the staged jars are kept for it.
+    - **CANCEL still works after the countdown while Pterodactyl has taken no stop,** and the players who heard "going down" hear the server stays up. A console countdown line queued before CANCEL is not sent after it.
+    - **The page never waits for Pterodactyl:** the run's state is read without the clock's lock. An answer that stalls after its headers is cut off after 60 seconds. A file step that ends on an unexpected error is counted as failed, never left in FILES.
+    - **The page:** a batch that ends through the live event reads the plan again; no redraw under a press at all (drawn on release; a right-click or leaving the window never leaves it waiting); SURE? is disarmed when the choice, an + ADD or the picked servers change; old and new jars are paired by the staged jar; the failed batch's result shows only while its own jars are staged, with its UNDO in its bar alone (in the page's flow, not over the APPLY bar); an interrupted batch's servers read INTERRUPTED; REMOVE is hidden during a run; left-out servers show greyed during a run; "Stopped a of b" counts only servers that were running; a drawer's refusal goes when it closes.
+  - **The page:** a failed or interrupted batch stays shown above the plan, with UNDO; refusals show inside an open drawer; UNDO's tiles show the jars going the right way; APPLY waits while the plan is read again; MAINTENANCE and UNDO are in the header on a phone too; a code typed and left is cleared on leaving the tab; Pterodactyl answers that are not what its API sends give a sentence, not an error page.
+
+### Changed
+- JUnit 344/344, twice: 72 new, in `ModsJarTest` (10), `ModsUploadTest` (8), `PteroClientTest` (10), `ModsCheckTest` (6), `ModPlannerTest` (11), `ModApplyTest` (11), `ModMaintenanceTest` (15) and `QuietTimesTest` (+1).
 
 ## [0.17.0] - 2026-12-17
 

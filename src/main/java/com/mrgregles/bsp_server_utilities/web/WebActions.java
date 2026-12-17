@@ -401,6 +401,8 @@ public final class WebActions {
             case "totem_board" -> WebTotems.board(server, id); // the TOTEMS page (SU-96): every staff account reads it (D614)
             case "talk_send" -> WebTalk.send(server, a, id, by); // private staff messages (SU-109): every rank (D630)
             case "talk_end" -> WebTalk.end(server, a, id, by);
+            case "maintenance_warning" -> WebMaintenance.start(server, a, id, by); // the MODS tab's countdown (SU-246, D1048): Owners only
+            case "maintenance_cancel" -> WebMaintenance.cancel(server, a, id, by);
             default -> {
                 Answer regions = WebRegions.handle(server, str(a, "action"), a, id, by); // the WORLDS tab and the map's regions (SU-158)
                 Answer shops = regions != null ? null : WebShops.handle(server, str(a, "action"), a, id, by); // the SHOPS tab (SU-165)

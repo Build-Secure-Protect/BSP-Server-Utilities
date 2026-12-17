@@ -35,6 +35,10 @@ public interface PanelStore {
     record WebRow(String server, long atMs, String snapshot) {
     }
 
+    /** A game server's mod list as BSP-Server Utilities 0.34.0 writes it at each start in {@code <prefix>web_mods} (SU-246, SU-248): {@code mods} is signed. */
+    record WebModsRow(String server, long atMs, String mods) {
+    }
+
     void init() throws Exception;
 
     Optional<Account> accountByEmail(String email) throws Exception;
@@ -122,6 +126,30 @@ public interface PanelStore {
 
     /** The game servers' newest snapshots (written by the game servers; empty while none has sent one). */
     List<WebRow> webServers() throws Exception;
+
+    /** The game servers' mod lists (the MODS tab, D1044); empty while none has written one. */
+    List<WebModsRow> webMods() throws Exception;
+
+    /** A MODS batch (SU-250a): an APPLY or an UNDO, its state and its journal (JSON), newest first when listed. */
+    record ModsBatchRow(long id, long atMs, String byName, String kind, String state, String journal, long undoOf) {
+    }
+
+    /** Keeps a new batch; its id. */
+    long insertModsBatch(ModsBatchRow row) throws Exception;
+
+    void updateModsBatch(long id, String state, String journal) throws Exception;
+
+    /** The newest batches, at most {@code limit}. */
+    List<ModsBatchRow> modsBatches(int limit) throws Exception;
+
+    /**
+     * An entry in the game servers' shared Action Log ({@code <prefix>log}, D1055), kind {@code mods}, as BSP-Server
+     * Utilities' console entries are written: {@code actor} by name, the console's group and colour.
+     */
+    void insertActionLog(String uid, long atMs, String server, String actor, String text) throws Exception;
+
+    /** The network's TRUST MY SETUP as the game servers keep it in {@code <prefix>check_setup} (its JSON), or null when none was taken (SU-249). */
+    String trustedSetup() throws Exception;
 
     // ------------------------------------------------------------------ chat (SU-36)
 

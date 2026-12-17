@@ -1465,6 +1465,7 @@ KEYS.update({"gui.bsp_server_utilities.referrals.tab." + k: v for k, v in REFERR
 KEYS["gui.bsp_server_utilities.admin.tab.referrals"] = "Referrals"
 KEYS["gui.bsp_server_utilities.admin.page.referrals"] = "Codes, the hours, both rewards and every referral"
 KEYS["gui.bsp_server_utilities.panel.log.kind.referral"] = "Referrals"
+KEYS["gui.bsp_server_utilities.panel.log.kind.mods"] = "Mods"  # the staff panel's MODS tab and its countdowns (SU-246, D1055)
 KEYS["gui.bsp_server_utilities.admin.setup.feature.referrals"] = "Referrals"
 KEYS["gui.bsp_server_utilities.admin.setup.about.referrals"] = "Referrals: new players enter a friend's code, and both are paid once the new player has played the hours."
 KEYS["message.bsp_server_utilities.setup.feature.referrals"] = "Referrals"

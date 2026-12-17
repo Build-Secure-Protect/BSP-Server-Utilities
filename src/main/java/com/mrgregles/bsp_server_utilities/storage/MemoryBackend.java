@@ -281,6 +281,27 @@ public final class MemoryBackend implements StorageBackend {
         return new ArrayList<>(webServers.values());
     }
 
+    private final Map<String, WebMods> webMods = new HashMap<>();
+
+    /** Tests: how many mod lists were written. */
+    public int webModsWrites;
+
+    @Override
+    public synchronized void saveWebMods(WebMods row) throws Exception {
+        check();
+        webModsWrites++;
+        webMods.put(row.server(), row);
+        if (!row.ptero().isEmpty()) {
+            webMods.values().removeIf(r -> r.ptero().equals(row.ptero()) && !r.server().equals(row.server()));
+        }
+    }
+
+    @Override
+    public synchronized List<WebMods> loadWebMods() throws Exception {
+        check();
+        return new ArrayList<>(webMods.values());
+    }
+
     @Override
     public synchronized byte[] loadServerImage(String id) throws Exception {
         check();

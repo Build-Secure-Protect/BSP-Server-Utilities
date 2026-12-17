@@ -1,18 +1,19 @@
 "use strict";
 // The panel's frame: the six tabs (TOTEMS added by SU-99) (bottom on a phone, a menu on the left from 900 px, D276, D287), staff online on the
 // left (D293), the live feed, and the More tab with your login and, for Owners, the staff accounts (D291).
-const TABS = ["Players", "Chat", "Map", "Worlds", "Shops", "Kits", "Arenas", "Totems", "Staff", "More"]; // ARENAS after KITS (D916) // TOTEMS between Map and Staff (D613); WORLDS between Map and Totems (D765); SHOPS after WORLDS (D788); KITS after SHOPS (D838)
+const TABS = ["Players", "Chat", "Map", "Worlds", "Shops", "Kits", "Arenas", "Totems", "Staff", "Mods", "More"]; // MODS after STAFF, Owners only (D1056) // ARENAS after KITS (D916) // TOTEMS between Map and Staff (D613); WORLDS between Map and Totems (D765); SHOPS after WORLDS (D788); KITS after SHOPS (D838)
 let me = null, live = { servers: [], players: [], onPanel: [] }, tab = "Players";
 
 function nav() {
   const bottom = $("tabs"), side = $("sidenav"), h = hold();
   bottom.textContent = ""; side.textContent = "";
   for (const t of TABS) {
+    if (t === "Mods" && !(me && me.rank === "OWNER")) continue; // the MODS tab is for Owners only (D1056)
     // a phone's bottom bar keeps its six: WORLDS and SHOPS are in More there (D765, D814), which is lit while one is open
-    const b = el("button", t === tab || (t === "More" && (tab === "Worlds" || tab === "Shops" || tab === "Kits" || tab === "Arenas")) ? "on" : ""); b.type = "button";
+    const b = el("button", t === tab || (t === "More" && (tab === "Worlds" || tab === "Shops" || tab === "Kits" || tab === "Arenas" || tab === "Mods")) ? "on" : ""); b.type = "button";
     b.innerHTML = ICONS[t]; b.appendChild(el("span", null, t));
     b.addEventListener("click", () => { tab = t; render(); });
-    if (t !== "Worlds" && t !== "Shops" && t !== "Kits" && t !== "Arenas") bottom.appendChild(b); // KITS and ARENAS are in More on a phone too (D838)
+    if (t !== "Worlds" && t !== "Shops" && t !== "Kits" && t !== "Arenas" && t !== "Mods") bottom.appendChild(b); // KITS and ARENAS are in More on a phone too (D838)
     const s = el("button", "nav" + (t === tab ? " on" : "")); s.type = "button";
     s.innerHTML = ICONS[t]; s.appendChild(el("span", null, t));
     s.addEventListener("click", () => { tab = t; render(); });
@@ -134,6 +135,13 @@ async function more(main) {
   an.appendChild(ang); an.appendChild(el("span", "mu", "›"));
   an.addEventListener("click", () => { ArenasView.home(); tab = "Arenas"; render(); });
   menu.appendChild(an);
+  if (me.rank === "OWNER") { // MODS on a phone (D1065, R9)
+    const md = el("button", "item menuitem phoneonly"); md.type = "button"; md.dataset.keep = "more:mods";
+    const mdg = el("div", "grow"); mdg.appendChild(el("div", "nm", "Mods")); mdg.appendChild(el("div", "sub", "Update mods on the game servers"));
+    md.appendChild(mdg); md.appendChild(el("span", "rk OWNER", "Owner")); md.appendChild(el("span", "mu", "›"));
+    md.addEventListener("click", () => { tab = "Mods"; render(); });
+    menu.appendChild(md);
+  }
   const pm = el("button", "item menuitem"); pm.type = "button"; pm.dataset.keep = "more:pmsg";
   const pmg = el("div", "grow"); pmg.appendChild(el("div", "nm", "Player messages")); pmg.appendChild(el("div", "sub", "Open conversations with players, replies waiting first"));
   pm.appendChild(pmg); const waitingNow = PlayerMsg.badge(); if (waitingNow) pm.appendChild(el("span", "pcountbadge", waitingNow)); pm.appendChild(el("span", "mu", "›"));
@@ -402,7 +410,7 @@ function showLink(area, text, link) {
 
 async function render() {
   const main = $("main");
-  ChatView.unmount(main); StaffView.unmount(main); MapView.unmount(main); Totems.unmount(main); Worlds.unmount(main); ShopsTab.unmount(main); KitsTab.unmount(main); ArenasView.unmount(main); main.textContent = "";
+  ChatView.unmount(main); StaffView.unmount(main); MapView.unmount(main); Totems.unmount(main); Worlds.unmount(main); ShopsTab.unmount(main); KitsTab.unmount(main); ArenasView.unmount(main); ModsTab.unmount(main); main.textContent = "";
   main.classList.toggle("chatmain", tab === "Chat");
   main.classList.toggle("staffmain", tab === "Staff");
   main.classList.toggle("moremain", tab === "More" && moreView === "home"); // More's own page: its lists keep their height and the page scrolls (SU-233)
@@ -421,6 +429,7 @@ async function render() {
     else if (tab === "Shops") ShopsTab.mount(main); // SU-161
     else if (tab === "Kits") KitsTab.mount(main); // SU-172
     else if (tab === "Arenas") ArenasView.mount(main); // SU-190
+    else if (tab === "Mods") ModsTab.mount(main); // SU-251
     else if (tab !== "Chat") main.appendChild(el("div", "note", tab + " is not part of the panel yet."));
   }
 }
@@ -598,6 +607,7 @@ function connect() {
   on("pmsg", (e) => PlayerMsg.event(JSON.parse(e.data))); // a private line to or from a player (SU-111)
   on("alerts", () => AlertsView.load()); // a server checked, out or back (SU-168)
   on("arenas", (e) => ArenasView.event(JSON.parse(e.data))); // a line of the arenas' live feed (D902)
+  on("mods", () => ModsTab.changed()); // the batch, a step of a run (SU-251)
   on("ended", () => { drop(es); location.href = "/login"; });
   // this staff member opened the panel on more pages than the limit: this, the oldest, stops until asked (audit)
   on("replaced", () => { drop(es); replaced(); });
@@ -615,7 +625,7 @@ setInterval(() => {
 // after a gap in the feed: the chat, the room and messages, tags, the lottery and notes read again
 function afterGap() {
   ChatView.resync(); StaffView.resync(); Tags.changed(); Lottery.resync(); Notes.reset(); MapView.mapsChanged(); Totems.resync(); PlayerMsg.resync();
-  AlertsView.load(); ArenasView.resync();
+  AlertsView.load(); ArenasView.resync(); ModsTab.changed();
 }
 
 function replaced() {

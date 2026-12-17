@@ -212,6 +212,18 @@ public interface StorageBackend extends com.mrgregles.bsp_server_utilities.talk.
     List<WebServer> loadWebServers() throws Exception;
 
     /**
+     * A server's mod list for the panel's MODS tab (SU-246, D1044): when it was written (at the server's start),
+     * Pterodactyl's id for the server ("" when unknown) and the signed JSON documented in docs/API.md.
+     */
+    record WebMods(String server, long atMs, String ptero, String mods) {
+    }
+
+    /** Replaces this server's row (one row per server). */
+    void saveWebMods(WebMods row) throws Exception;
+
+    List<WebMods> loadWebMods() throws Exception;
+
+    /**
      * A public chat line for the staff web panel (SU-36): {@code line} is the line as the panel reads it (signed JSON, see
      * docs/API.md); the plain columns are for searching. The panel adds its own lines to the same table and drops lines
      * older than 30 days (D263).

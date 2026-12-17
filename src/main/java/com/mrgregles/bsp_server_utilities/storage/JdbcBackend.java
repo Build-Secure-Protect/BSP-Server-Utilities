@@ -25,7 +25,7 @@ import java.util.UUID;
  * used when the server has it, else the one BSP-Core's full jar carries (not its -slim jar); the driver is loaded before
  * connecting, so it does not matter which mod reaches the database first. One connection, reopened when it fails; used only from the
  * storage's worker thread. Tables: {@code <prefix>notices}; {@code <prefix>rules} (one row), {@code <prefix>rule_items},
- * {@code <prefix>rules_agreed}; {@code <prefix>staff_settings} (one row), {@code <prefix>staff_groups}, {@code <prefix>staff_seen}; {@code <prefix>log}, {@code <prefix>log_switches}; {@code <prefix>afk_settings} (one row); {@code <prefix>chunk_settings} (one row); {@code <prefix>despawn_settings} (one row); {@code <prefix>mob_settings} (one row); {@code <prefix>check_rules} (one row), {@code <prefix>check_setup} (one row); {@code <prefix>setup_state} (one row); {@code <prefix>players}, {@code <prefix>players_settings} (one row); {@code <prefix>support_settings} (one row); {@code <prefix>server_images} (one row), {@code <prefix>server_image_bytes}; {@code <prefix>web_servers} (a row per server, the staff web panel's snapshots), {@code <prefix>web_chat} (public chat for the panel, 30 days); {@code <prefix>tutorials} (a row per tutorial copy: draft or published), {@code <prefix>tutorial_progress} (a row per player and tutorial); {@code <prefix>referral_settings} (one row), {@code <prefix>referral_codes}, {@code <prefix>referrals} (SU-236).
+ * {@code <prefix>rules_agreed}; {@code <prefix>staff_settings} (one row), {@code <prefix>staff_groups}, {@code <prefix>staff_seen}; {@code <prefix>log}, {@code <prefix>log_switches}; {@code <prefix>afk_settings} (one row); {@code <prefix>chunk_settings} (one row); {@code <prefix>despawn_settings} (one row); {@code <prefix>mob_settings} (one row); {@code <prefix>check_rules} (one row), {@code <prefix>check_setup} (one row); {@code <prefix>setup_state} (one row); {@code <prefix>players}, {@code <prefix>players_settings} (one row); {@code <prefix>support_settings} (one row); {@code <prefix>server_images} (one row), {@code <prefix>server_image_bytes}; {@code <prefix>web_servers} (a row per server, the staff web panel's snapshots), {@code <prefix>web_chat} (public chat for the panel, 30 days); {@code <prefix>web_mods} (a row per server, its jars in {@code mods} for the panel's MODS tab); {@code <prefix>tutorials} (a row per tutorial copy: draft or published), {@code <prefix>tutorial_progress} (a row per player and tutorial); {@code <prefix>referral_settings} (one row), {@code <prefix>referral_codes}, {@code <prefix>referrals} (SU-236).
  */
 public final class JdbcBackend implements StorageBackend {
     /** The MySQL drivers looked for, in order: the usual one, then the copy inside BSP-Core's full jar. */
@@ -103,6 +103,7 @@ public final class JdbcBackend implements StorageBackend {
             st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "server_image_bytes (id CHAR(40) NOT NULL PRIMARY KEY, png MEDIUMBLOB NOT NULL) DEFAULT CHARSET=utf8mb4");
             st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "web_servers (server VARCHAR(64) NOT NULL PRIMARY KEY, at_ms BIGINT NOT NULL, snapshot MEDIUMTEXT NOT NULL) DEFAULT CHARSET=utf8mb4");
             st.executeUpdate(WEB_CHAT_TABLE.replace("<prefix>", prefix)); // the staff web panel's chat (SU-36); the panel makes the same table
+            st.executeUpdate(WEB_MODS_TABLE.replace("<prefix>", prefix)); // the MODS tab (SU-246): each server's jars in mods, written at start
             // network bans (SU-44): kept for good, read by every server at start, every minute and on a notice; the panel lists them
             st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "bans (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, uuid CHAR(36) NOT NULL, name VARCHAR(32) NOT NULL,"
                     + " reason VARCHAR(200) NOT NULL, note VARCHAR(600) NOT NULL, by_name VARCHAR(32) NOT NULL, at_ms BIGINT NOT NULL, until_ms BIGINT NOT NULL,"
@@ -622,6 +623,44 @@ public final class JdbcBackend implements StorageBackend {
             ps.setString(3, snapshot);
             ps.executeUpdate();
         }
+    }
+
+    /** The MODS tab's mod lists (SU-246, D1044): one row per server, replaced at each start; {@code mods} is the signed JSON of docs/API.md. */
+    public static final String WEB_MODS_TABLE = "CREATE TABLE IF NOT EXISTS <prefix>web_mods (server VARCHAR(64) NOT NULL PRIMARY KEY, at_ms BIGINT NOT NULL,"
+            + " ptero VARCHAR(36) NOT NULL DEFAULT '', mods MEDIUMTEXT NOT NULL) DEFAULT CHARSET=utf8mb4";
+
+    @Override
+    public void saveWebMods(WebMods row) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("INSERT INTO " + prefix + "web_mods (server, at_ms, ptero, mods) VALUES (?, ?, ?, ?)"
+                + " ON DUPLICATE KEY UPDATE at_ms = VALUES(at_ms), ptero = VALUES(ptero), mods = VALUES(mods)")) {
+            ps.setString(1, row.server());
+            ps.setLong(2, row.atMs());
+            ps.setString(3, row.ptero());
+            ps.setString(4, row.mods());
+            ps.executeUpdate();
+        }
+        if (!row.ptero().isEmpty()) { // a server renamed keeps its Pterodactyl server: its old name's row goes (SU-252)
+            try (PreparedStatement ps = conn().prepareStatement("DELETE FROM " + prefix + "web_mods WHERE ptero = ? AND server <> ?")) {
+                ps.setString(1, row.ptero());
+                ps.setString(2, row.server());
+                int gone = ps.executeUpdate();
+                if (gone > 0) {
+                    com.mrgregles.bsp_server_utilities.BSPServerUtilities.LOGGER.warn("BSP-Server Utilities: removed {} mod list(s) of another server name on this Pterodactyl server ({}): "
+                            + "renamed, or two servers share P_SERVER_UUID", gone, row.ptero());
+                }
+            }
+        }
+    }
+
+    @Override
+    public List<WebMods> loadWebMods() throws SQLException {
+        List<WebMods> out = new ArrayList<>();
+        try (Statement st = conn().createStatement(); ResultSet rs = st.executeQuery("SELECT server, at_ms, ptero, mods FROM " + prefix + "web_mods")) {
+            while (rs.next()) {
+                out.add(new WebMods(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getString(4)));
+            }
+        }
+        return out;
     }
 
     /** The chat table, word for word as the staff panel's JdbcStore makes it. */

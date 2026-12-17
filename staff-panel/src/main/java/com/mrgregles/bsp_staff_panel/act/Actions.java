@@ -252,6 +252,15 @@ public final class Actions {
         bus.send(UUID.randomUUID().toString(), now, kind, signer.apply(json.toString()));
     }
 
+    /**
+     * A notice the game servers send one another, as they send it (unsigned): the Action Log's {@code log} entry the MODS
+     * tab writes (D1055), which each server adds to its own copy.
+     */
+    public void plainNotice(String kind, String payload) throws Exception {
+        long now = clock.getAsLong();
+        bus.send(UUID.randomUUID().toString(), now, kind, payload);
+    }
+
     /** A message from the web channel; true when it was an answer to one of ours. */
     public boolean acceptMessage(String message) {
         String[] parts = message.split("\n", 5);

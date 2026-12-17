@@ -12,9 +12,9 @@ const AlertsView = (() => {
   const listeners = [];
   const RED = ["FROZEN", "CRASHED", "NO_ANSWER", "SILENT", "NOT_BACK", "PANEL"];
   const LABEL = { FROZEN: "FROZEN", CRASHED: "CRASHED", NO_ANSWER: "NO ANSWER", SILENT: "NOT SENDING", NOT_BACK: "NOT BACK", SLOW: "SLOW", PANEL: "PANEL",
-    RESTARTING: "RESTARTING", CHECKING: "CHECKING", WINDOW: "WINDOW", MAINTENANCE: "MAINTENANCE", PAUSED: "PAUSED" };
+    RESTARTING: "RESTARTING", CHECKING: "CHECKING", WINDOW: "WINDOW", MODS: "MODS", MAINTENANCE: "MAINTENANCE", PAUSED: "PAUSED" };
   const CHIP = { FROZEN: "alc-frozen", CRASHED: "alc-crashed", NO_ANSWER: "alc-crashed", SILENT: "alc-check", NOT_BACK: "alc-late", SLOW: "alc-slow", PANEL: "alc-frozen",
-    RESTARTING: "alc-restart", CHECKING: "alc-check", WINDOW: "alc-restart", MAINTENANCE: "alc-check", PAUSED: "alc-pause" };
+    RESTARTING: "alc-restart", CHECKING: "alc-check", WINDOW: "alc-restart", MODS: "alc-restart", MAINTENANCE: "alc-check", PAUSED: "alc-pause" };
 
   const two = (n) => String(n).padStart(2, "0");
   function time(ms) { const d = new Date(ms); return two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds()); }
@@ -171,6 +171,8 @@ const AlertsView = (() => {
     if (data.quiet && data.quiet.mode !== "ON" && (s.state === "RESTARTING" || s.state === "WINDOW" || s.state === "CHECKING")) {
       return { cls: "", dot: "", chip: chip(data.quiet.mode), line: (s.state === "RESTARTING" ? "Planned stop " + hm(s.since) + " · " : "") + "not checked while alerts are off", lineCls: "mu" };
     }
+    if (s.state === "MODS") return { cls: "al-blue", dot: "ad-blue", chip: chip("MODS"),
+      line: "In maintenance (MODS) since " + hm(s.since) + (s.down ? " · down" : "") + " · no alerts until the MODS tab is done", lineCls: "al-blue" };
     if (s.state === "WINDOW") return { cls: "al-blue", dot: "ad-blue", chip: chip("WINDOW"),
       line: (s.down ? "Down since " + hm(s.since) + " · restart window until " : "Restart window until ") + hm(s.until) + " · no alerts until then", lineCls: "al-blue" };
     if (s.state === "RESTARTING") return { cls: "al-blue", dot: "ad-blue", chip: chip("RESTARTING"), line: "Planned stop " + time(s.since) + " · an alert if not back by " + time(s.until), lineCls: "al-blue" };

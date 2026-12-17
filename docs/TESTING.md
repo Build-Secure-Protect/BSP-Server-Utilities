@@ -4345,3 +4345,242 @@ Two independent reviews: the game server side (SU-242), and the panel (SU-243, S
 2. The switch going grey and empty when the last server with `allGraves` stops, and coming back within 5 seconds of its return.
 3. Two servers with `allGraves`, the first with graves off: pins come from the second within a minute.
 4. A server with BSP-InventorySync's sync off: its snapshot says no `allGraves`.
+
+## 2026-12-17: the MODS tab, the game server's side (SU-246; D1043, D1044, D1048, D1055, D1062, D1063)
+The mod list in `<prefix>web_mods` at each start, the snapshot's `modList` and `maintenanceUntil`, the actions `maintenance_warning` and `maintenance_cancel`, and the Action Log's kind `mods`. Version 0.34.0; the client protocol stays 16 (an older client shows the new log kind under the first label). The panel does not use any of it yet: its side is SU-247 onward.
+
+**Headless:** 458 GameTests pass (453 before). Five are new, in `WebModsGameTests`:
+- the list keeps only jars directly in `mods` (any case of `.jar`), sorted, with size, time and every mod id in a jar: not a jar in a folder below, a text file, a jar in `libraries` or a jar inside another jar; Pterodactyl's id read only when it is a UUID;
+- the row is written at start, signed as the snapshots are, with the server, the time and Pterodactyl's id, and replaced at the next start; nothing while the panel is off here or without an action key; the snapshot says `modList` once written;
+- the countdown answers at once with when it ends, shows "Server going down" / "Maintenance in 60 s: please leave now" at once, then 30, 5, 4, 3, 2 and 1 (each once, in order), ends at 0, and the snapshot carries `maintenanceUntil` only while it runs; the start and the end are in the Action Log as `mods`;
+- Moderators and Admins are refused (start and cancel); one countdown at a time ("50 s left"); an Owner's cancel tells the players the server is staying up, shows no more titles, is logged, and a new countdown may start after it;
+- a lag spike past two marks shows only the newer one.
+
+**Built but untested on the network** (the panel's side is not built yet, so most of these wait for SU-250's checks):
+1. A real server under Pterodactyl: its `web_mods` row has its `P_SERVER_UUID`, and the jars match the server's `mods` folder (jar-in-jar mods such as a library bundled in a mod are not listed).
+2. A real modpack's list: every jar's mod ids and versions as Forge shows them in the mod list, and a jar Forge refused to load is not in it.
+3. The titles in a real client: gold "Server going down", the subtitle and the chat line at 60, 30 and 5 to 1 seconds; the numbers show briefly, the 60 and 30 longer.
+4. The in-game Action Log's kind menu shows "Mods", and the countdown's lines are in it on every server.
+5. A player on a 0.33.0 client sees the titles (vanilla packets) and the log's new kind without trouble.
+
+## 2026-12-17: the MODS tab, the panel's batch of jars (SU-247; D1053, D1065)
+Panel 0.18.0 (not released; `staff-panel/build.gradle` bumped before the first build). The upload route `/api/mods/upload`, the jar reader, the batch in `mods-staging/`, `/api/mods/staged` and `/api/mods/unstage`. Nothing reaches Pterodactyl or a game server yet.
+
+**Headless:** JUnit 286/286, twice (272 before). New:
+- `ModsJarTest` (10):
+  - a real mod's kind of `mods.toml` gives only its `[[mods]]` mod, its version from the manifest: not the `forge` and `flywheel` dependencies, not a `[[mods]]` and `modId` written inside a long description, not a value in an inline table;
+  - several mods in one jar kept in order, `${file.jarVersion}` with a suffix, Forge's `0.0NONE` without an `Implementation-Version` and `1` without a version, quoted keys, spaces in a header, `\u` escapes;
+  - refused with the SFTP message: no `mods.toml`, no `[[mods]]`; refused: not a zip;
+  - refused: a mod id Forge would not take (capitals, one letter), no `modId`, one listed twice, an unclosed string, text after a value, a broken header, an unclosed long string, a `mods.toml` over 256 KB;
+  - the batch on disk (`<id>.jar` and its record), read again after a restart; a cut-short `.part` cleared at the start; a file the batch did not make never touched;
+  - 95 MB exactly; a stated size over the cap refused before the body is read; a body without a size cut past the cap; nothing left on disk; an upload that stopped part way;
+  - refused: bad names (`../`, a folder, `.zip`, `..`, a drive), the same name in other capitals, the same jar under another name, two jars sharing a mod id, a library jar; only the staged jar's two files on disk;
+  - one upload at a time (a second refused while the first is still reading; taken after);
+  - a jar leaves after 24 hours (not a millisecond before), when taken out (once; an odd id is ignored) and when the batch is cleared;
+  - the 41st jar refused.
+- `ModsUploadTest` (4), over HTTP:
+  - an Owner uploads a jar named with spaces and brackets (percent-encoded in `X-BSP-File`), sees it in `/api/mods/staged` with its mod id, version from the manifest, size and their name; a jar sharing its mod id is refused; it is taken out once; the panel's log has the upload, the refusal and the removal;
+  - an Admin is refused the upload and the list (403); refused without `X-BSP`, from another `Origin`, with a form's content type; nothing staged; `application/octet-stream` taken; a name with `../` refused;
+  - a request stating 96 000 000 bytes, sending none, gets the 413 and the SFTP message at once, and nothing is on disk;
+  - a panel started without the batch says "The MODS tab is not set up on this panel."
+
+**Built but untested on the network:**
+1. Through Cloudflare: a jar of about 90 MB uploads whole; one over 95 MB is refused at once with the SFTP message (Cloudflare itself refuses over 100 MB with its own page, before the panel sees it).
+2. A real modpack jar or two (Create, a library-only jar such as a Kotlin loader): the right mod ids and versions, and the library refused with the SFTP message.
+3. In the BSP-Staff-Panel container: `mods-staging/` is made beside the jar, survives a restart of the panel with its jars, and a jar is gone 24 hours after its upload.
+4. The panel's log (Staff › log) shows the MODS lines.
+
+## 2026-12-17: the MODS tab, the way to Pterodactyl and CHECK (SU-248; D1043, D1046, D1047)
+Panel 0.18.0 (not released). `PTERO_URL` and `PTERO_DEPLOY_KEY`, the Pterodactyl client and its fake, the mod lists read from `web_mods`, CHECK (`/api/mods/check`). Nothing changes a file or a server's power yet: the client can, but nothing calls it except CHECK, which only reads (and asks Pterodactyl for an upload address it never uses, to find each node's Wings).
+
+**Headless:** JUnit 302/302, twice (286 before). New:
+- `PteroClientTest` (9), against a stand-in Pterodactyl and Wings on this computer:
+  - the servers from every page, each with the key's permissions from its own answer, an odd identifier skipped and never asked about; the key as `Authorization: Bearer` and the API's `Accept` on every API call;
+  - a listing with sizes and times, a state, Pterodactyl's own refusal detail with its status, a missing folder;
+  - a download and an upload through Wings with no key sent to Wings, the download's cap, the upload's multipart body (field `files`, the file name, the jar's bytes as they are) into `?directory=/mods-new/...`;
+  - a move (`PUT files/rename`, root `/`), a folder, a power signal, a console command, as the API takes them;
+  - 19 calls refused before sending, nothing reaching the stand-in: folders and files outside the three places, `..`, a folder below `/mods`, a hidden or non-jar file, an upload outside `/mods-new`, a quote in a name, making `/mods` or `/`, a folder name with a space, `restart`, a two-line command, a server id that is a path;
+  - a redirect not followed (its address never asked); a page that is not JSON ("is PTERO_URL the Pterodactyl panel's address?");
+  - Wings reached; a tunnel's 530 counted as not reached; a closed port not reached;
+  - the key in no message and no `toString`, Pterodactyl down included;
+  - the variables: good addresses and keys (an older key without `ptlc_`), and refused: either empty, a path, `ftp`, a user, a query, an Application key, a key with odd characters, a short one; never the key in the reason.
+- `ModsCheckTest` (6):
+  - three servers matched by UUID (one in capitals), states, list ages and jar counts, ready, "Wings 3 of 3", may (files, power, restart, console; no delete); one answer for 10 seconds without asking Pterodactyl again, `fresh` asks again;
+  - permissions missing (named), file delete given (a problem), another permission (a warning), an owner's key (a problem); the other servers still ready;
+  - a node that does not answer, a server no list names (a warning, still ready), a BSP list naming a server the key cannot see, a list with no Pterodactyl UUID;
+  - mod lists left out: another key, unsigned, another server's signed text, an unknown version;
+  - Pterodactyl down, the key refused (401), the variables missing, a key that sees no servers;
+  - the fake acts as Wings: a move onto a file refused, a missing file, a move making its folder, uploads only into `/mods-new`, a stop that hangs, the console needing a running server, kill, start, a failure on cue, a permission missing.
+- `ModsUploadTest` (+1): CHECK refused to an Admin (403) without asking Pterodactyl; an Owner's CHECK matched and in the panel's log.
+- The 0.18.0 demo starts with its made-up Pterodactyl.
+
+**Built but untested on the network** (this is the first time the panel talks to Pterodactyl):
+1. `PTERO_URL` and `PTERO_DEPLOY_KEY` set on BSP-Staff-Panel (variables not viewable by users): the console's line at start names Pterodactyl's address and says the key is set, without showing it.
+2. bsp-deployer made as in D1047, a subuser on each game server: CHECK lists the seven servers, each matched to its BSP name, ready, with no warnings but Stormfall's "no mod list" until it runs 0.34.0.
+3. Wings on each of the four machines answers from the panel's container, mc-main's through its Cloudflare tunnel (D546).
+4. Taking file.delete from bsp-deployer and giving it back: CHECK shows the problem, then ready.
+5. A wrong key: "Pterodactyl refused bsp-deployer's key (401)". Pterodactyl stopped: "could not be reached".
+6. The grant `GRANT SELECT ON bsp.bsp_su_web_mods TO 'bsp_panel'@'<host>';` (the setup guide gets it in SU-252): without it, CHECK says the mod lists could not be read.
+
+## 2026-12-17: the MODS tab, the plan (SU-249; D1045, D1050, D1051, D1053)
+Panel 0.18.0 (not released). `ModPlanner`, `ModPlan`, `/api/mods/plan`; the trusted setup read from `check_setup`. Planning lists folders and may download jars to read them; it never moves, uploads or makes anything (checked against the fake's record of calls).
+
+**Headless:** JUnit 314/314, twice (302 before). New:
+- `ModPlannerTest` (11):
+  - one server: a new jar replaces the old in exactly five steps (both folders, upload, old out, new in), nothing else named (a text file, a folder);
+  - a mod the server lacks offered, added only for that server, then no `/mods-old` folder;
+  - the same name and size left alone; a bundle's lost mod named; a jar with two mod ids replacing two jars;
+  - refused: two jars with one mod id left (a server the plan doesn't change is not refused for that); a name taken by a file, or by a folder;
+  - a copy newer than the list found and moved out too, a library left alone, a jar whose size changed read rather than trusted; a jar that cannot be read refuses a changing server and is a note on another;
+  - an old jar with a leading dot refused; six steps outside the plan refused by the last check (another jar out, another folder, another name in, an upload elsewhere, another folder made, a delete);
+  - the folders: the day, `-2`, `-3`, on no server taken;
+  - the whole network on the fake: today's folder taken on Spawn so `-2` for all; Spawn and Moongrove (off, list two days old) change; Frostwarf offered spark; Sanctuary left out (key lacks permissions); SafeRoom left out (key cannot see it); Stormfall left out (no list), last; nothing moved, uploaded or made; the same fingerprint twice, another with an add;
+  - a hand-copied jar downloaded and found (D1045), a library read as no mod, both read once, the copies deleted; a broken jar refuses Spawn and the plan;
+  - a server whose `/mods` cannot be listed left out while the rest goes ahead; Pterodactyl down; an empty batch;
+  - TRUST MY SETUP: create flagged (another file), spark flagged as the same file; no setup, no flags.
+- `ModsUploadTest` (+1): the plan refused to an Admin; an Owner's plan offers the staged jar, and with the add has its three steps; nothing changed.
+
+**Built but untested on the network:**
+1. A plan against the real servers with one staged jar that is on all of them (BSP-Core's or this mod's own): every server but Stormfall shows one jar out and one in, and the names match `/mods`.
+2. A jar copied into one server's `/mods` by SFTP since its start: the plan reads it (it says "read now") and counts it.
+3. A real library jar in `/mods` (a Kotlin loader or similar) stays out of every step.
+4. The trusted setup's flag against the real TRUST MY SETUP (needs `GRANT SELECT ON bsp.bsp_su_check_setup TO 'bsp_panel'@'<host>';`, which the setup guide gets in SU-252; without it nothing is flagged).
+5. The folder name in the Owner's time zone (the panel's container's `TZ`): a plan just after midnight names the new day.
+
+## 2026-12-17: the MODS tab, APPLY and UNDO for the next restart (SU-250a; D1050, D1052, D1054, D1055, D1058)
+Panel 0.18.0 (not released). `ModApply`, `ModsLog`, `Auth.freshCode`, `Actions.plainNotice`, the panel table `panel_mods_batches`, the Action Log row written into the shared `log`. "Leave for the next restart" only: no power, no console, nothing deleted.
+
+**Headless:** JUnit 323/323, twice (314 before). New:
+- `ModApplyTest` (8):
+  - refused with nothing changed and nothing written:
+    - a second press with no first;
+    - MAINTENANCE NOW;
+    - a plan id that is not the current plan;
+    - a second press past 3 s (+2 s grace);
+    - a wrong code, after which a new first press is needed;
+  - APPLY on two servers:
+    - each one's jar swapped, with the old jar kept byte for byte in `/mods-old/2026-12-17/`;
+    - a text file in `/mods` untouched, and a server with nothing to change never touched;
+    - no power or console calls;
+    - the journal `done` with every step done, servers in plan order;
+    - eight Action Log entries in order (upload, out, in, summary, per server) as "Mrgregles (panel)";
+    - eight `log` notices of ten fields (the game servers' `LogEntry.decode`), and eight panel log lines;
+    - the batch cleared;
+  - a move failing on the first server: its old jar back in `/mods`, the upload left in `/mods-new`, the second server not started, the batch `failed`, the failure's line in the Action Log, the jars kept staged, and a new plan possible;
+  - an upload one byte short: caught by its size before anything moves, said in the Action Log;
+  - one batch at a time: APPLY and UNDO both refused while one runs;
+  - UNDO:
+    - nothing to undo at first;
+    - after APPLY, a jar changed on Spawn by hand: Spawn refused ("changed since the batch") while Moongrove goes back;
+    - a wrong code, and APPLY's used code, both refused;
+    - Moongrove's old jar back in `/mods` and the new one in `undone/`;
+    - the UNDO row done, the APPLY row "partly undone", the UNDO line in the Action Log;
+    - nothing more to undo;
+  - a batch left `running` marked `interrupted` with its message at the next start;
+  - the Action Log's words for each step, and the actor's 32-character limit.
+- `ModsUploadTest` (+1), over HTTP with the real authenticator: an Admin refused APPLY; an Owner's two presses with a real fresh code swap the jar and write the Action Log; the batches list says done; UNDO with APPLY's code refused ("already used"), nothing undone, and the wrong code in the panel's log.
+- The 0.18.0 demo starts with the MODS pieces wired.
+
+**Built but untested on the network:**
+1. A one-jar batch on one test server with "next restart": the jar swapped through the real API, the old jar in `/mods-old/<date>/`, and the server's next restart loading the new jar.
+2. The Action Log on every server: the steps show at once under the Mods kind as "Mrgregles (panel)", against the server they changed (needs `GRANT INSERT ON bsp.bsp_su_log TO 'bsp_panel'@'<host>';`, which the setup guide gets in SU-252).
+3. UNDO of that batch: the new jar in `/mods-old/<date>/undone/`, the old one back.
+4. A real failure (stop Wings on one machine during a batch): the server put back, the batch stopped, the journal and the Action Log saying where.
+5. The panel restarted during a batch: the batch is "interrupted" and its journal shows the last step on each server.
+
+## 2026-12-17: the MODS tab, maintenance mode (SU-250b; D1048, D1049, D1057 to D1063)
+Panel 0.18.0 (not released). `ModMaintenance`, the per-server MODS pause in `QuietTimes` and `ServerWatch`, the Alerts page's MODS state (`alerts.js`), the routes for MAINTENANCE on its own, CANCEL, KILL, WAIT 5 MORE and END, the once-a-second tick, the feed's snapshots for "live again".
+
+**Headless:** JUnit 333/333, twice (323 before). New:
+- `ModMaintenanceTest` (9):
+  - MAINTENANCE NOW:
+    - only the batch's two servers paused; the warning asked only of the running one, not the one already off;
+    - nothing stops at 59 s; at 60 s stop, files, start (in that order, never restart); the off server changed and never started, its alerts back on;
+    - a snapshot from before the start not counted; one after it makes the server live, alerts back on, the batch done and cleared;
+    - nine Action Log lines in order for the running server, and "stays off" for the other;
+  - the console's warning for a server whose own did not answer: subtitles at 60, 30, 5, then 2 (4 and 3 skipped by a late tick), then 1; the console's four commands; said in the Action Log;
+  - a server that hangs on its stop:
+    - the other's files wait while it is still stopping, and go ahead once it is stuck at 5 minutes;
+    - its alerts stay paused, it is never killed by the panel, and the line is in the Action Log;
+    - KILL needs its first press and only fits a stuck server; after KILL: its files, then start;
+  - WAIT 5 MORE puts it back to stopping; it stops, then starts;
+  - not heard 15 minutes after its start: alerts back on, the line in the Action Log, the batch done;
+  - CANCEL at 20 s:
+    - the server's own countdown cancelled, the console-warned one told by console;
+    - alerts back on, nothing stopped, no files, the batch cancelled and its jars kept;
+    - nothing more to cancel; in a second batch, CANCEL refused after the stop;
+  - a move failing on the first server: put back, the second server's files not changed, both started, the batch failed, jars kept;
+  - MAINTENANCE on its own:
+    - an unknown server refused; two presses and a wrong code refused, then the right code;
+    - END refused before anything is held; at 60 s both stopped and held, no files, alerts still paused;
+    - END starts them; heard, done; the staged jars untouched;
+  - MAINTENANCE NOW refused on a panel without maintenance set up.
+- `QuietTimesTest` (+1):
+  - a MODS-paused server down for 10 minutes: no email, no port check, its grey row says "in maintenance (MODS)", its state MODS and down; the network-wide mode unchanged;
+  - its pause ended while still down: checks start and the usual crash email follows; another server's pause stays.
+- The 0.18.0 demo starts with maintenance wired.
+
+**Built but untested on the network** (do these on one quiet test server first):
+1. MAINTENANCE on its own on one server: the titles and chat lines at 60, 30, 5 to 1 in a real client, the stop at 0 (players disconnected), END MAINTENANCE starting it, and "live again" when its snapshot returns.
+2. The Alerts page during that: the server shown as MODS ("In maintenance (MODS) since …"), no email, the rest of the network still watched; afterwards, no NOT BACK.
+3. MAINTENANCE NOW with one jar on that server: stop, the swap, start, and the new jar loaded.
+4. A server on an older Server Utilities (no `maintenance_warning`): the console's titles instead.
+5. CANCEL during the countdown in game: the titles stop, "Cancelled: this server is staying up." in chat.
+6. KILL on a server that hangs on its stop (if one can be made to), and WAIT 5 MORE.
+7. A server that does not come back: its alerts back on after 15 minutes, then NOT BACK.
+8. The panel restarted during maintenance: the batch marked interrupted, the alerts on again; any held servers must be started by hand on Pterodactyl.
+
+## 2026-12-17: the MODS tab's page (SU-251; D1056, D1064, D1065, set CG)
+Panel 0.18.0 (not released). `static/mods.js`, its styles in `panel.css`, the tab in `app.js` (Owners only; in More on a phone), its icon in `common.js`; `ModPlan.Old.version`; the demo's server names.
+
+**Headless:** JUnit 334/334, twice (333 before). New in `ModsUploadTest`: the script is served and sets no markup from the network, the page loads it, and the tab is drawn for Owners only. `ModPlannerTest`'s replace now checks the old version.
+
+**Seen in the browser pane with `--demo` (0.18.0), desktop and phone:**
+- **R1, the plan:**
+  - the empty state's words, then three jars uploaded through + JARS;
+  - the library jar refused with its SFTP message as a red chip;
+  - create's chip flagged CLIENT, spark's "server";
+  - tiles for seven servers with "0.5.1.f → 0.5.1.j", + ADD spark, players online, Sanctuary off with "Mod list from 15 Dec 16:31 (2 days old) · stays off", Stormfall greyed with its reason;
+  - the summary and the gold TRUST MY SETUP line.
+- **+ ADD spark on Frostwarf:** the tile reads again with "+ 1.10.73 (added)" and ✓ ADDED.
+- **R5, a jar:** its fields, the gold line against TRUST MY SETUP, where it goes on each server.
+- **R6, CHECK:** seven servers matched, Stormfall's warning, Wings 4 of 4, what the key may do.
+- **R7, MAINTENANCE:** servers picked with their counts.
+- **R2, MAINTENANCE NOW applied with a real code (two presses):** the countdown with CANCEL, alerts paused on every tile, Sanctuary "OFF · files only".
+- **R3, R4, after the stop:** files 23 of 23, four servers LIVE with alerts on as their snapshots came back, SafeRoom (not in the demo feed) STARTING with its 15 minutes counting, Sanctuary "OFF · stays off", the last steps listed.
+- **A NEXT RESTART batch:** "files done" on six servers, the LAST UPDATE bar with UNDO, and the R8 drawer with each server's "1 back, 1 out".
+- **R9, the phone:** More lit, More › Mods (Owner), the tiles stacked, the APPLY bar above the tab bar.
+- **Fixed along the way:**
+  - the code box took a whole row (the panel's own `input[type=text]` rule);
+  - two classes clashed with the panel's own `.gold` and `.undo`;
+  - the "Applying…" line stayed after a batch that was already over;
+  - refused chips showed during a run.
+- **Not seen:** KILL and WAIT 5 MORE on screen (the demo's servers always stop; JUnit covers them); R10, the phone's countdown; an upload's progress line on a big jar; a CANCEL from the page.
+
+**Built but untested on the network:**
+1. The page against the real servers: the plan's tiles match each server's `/mods`, and the players online on each tile.
+2. A 90 MB jar uploading through Cloudflare with its progress line.
+3. The whole flow on one quiet test server from a phone: + JARS, APPLY with MAINTENANCE NOW, the countdown, LIVE, then UNDO.
+4. A real server hanging on its stop: the tile's NOT STOPPED with WAIT 5 MORE and KILL.
+
+
+## 2026-12-17: the audit of the MODS tab, and the release (SU-252)
+Mod 0.34.0 and panel 0.18.0. Three independent read-only reviews: the game server's side, the panel's server side, and the page. Every confirmed finding is fixed (the CHANGELOGs list them); the setup guide has part 15 (bsp-deployer, the two variables, three grants, the first use) and twelve MODS rows in **When something does not work**.
+
+**Headless:** GameTests 459/459 (one new: libraries listed with no mods, a mod jar Forge passed over left out, a failed write tried again after 30 seconds, a renamed server's old row removed). JUnit 340/340, twice (six new: a server whose put-back failed is left stopped and never started; a stop that could not be sent is sent again; CANCEL reaches a server's own countdown when its answer was lost; a server started during the countdown keeps its files; the mode is part of the first press; a move whose answer was lost counts as done).
+
+**Second round** (three more independent reviews of the tree after the first round's fixes): every confirmed finding fixed, as the CHANGELOGs list. GameTests 459/459 (the new test also covers a list written within 30 seconds of the panel turning on, with no restart, and counts the writes). JUnit 344/344, twice (four more: a 429 tried once more after its Retry-After; UNDO past a cancelled batch and refused where a jar was added since; the clean-up waiting while a batch runs; CANCEL while Pterodactyl has taken no stop; and "partly done" keeping the staged jars).
+
+**Seen in the browser pane with `--demo`:** SURE? APPLY still armed after the page was drawn again by a live event; a NEXT RESTART batch with a real code, its result with the UNDO key in its bar only; a wrong code in the UNDO drawer refused inside the drawer; the phone header with CHECK and MAINT. inside 375 px. **Not seen:** KILL after a redraw (the demo's servers always stop), a failed or interrupted batch above the plan, UNDO's tiles during an UNDO. **Not covered by any test:** the panel's MariaDB table (`panel_mods_batches.kind` widened to 16 characters at start), an answer stalling after its headers, the planner matching a jar by name and size only (a rebuilt jar of the same name and size keeps the mod list's ids until the server restarts).
+
+**Built but untested on the network**, in this order, on one quiet test server first:
+1. The setup guide's part 15 from the start: bsp-deployer, its four File and three Control permissions, its key, the two variables, the three grants; the console's `MODS tab: Pterodactyl at ...` line; CHECK with every server matched, Wings 4 of 4 and "delete files ✗ cannot".
+2. A game server on 0.34.0 with a library jar in `mods` (for example a Kotlin library): its row lists it with no mods, and the plan reads no jar for it.
+3. MariaDB stopped for a minute while a game server starts: its log has the storage warning, and within 30 seconds of MariaDB being back the row is in and the snapshot says `modList`.
+4. One jar on the test server with NEXT RESTART, then UNDO; then the same with MAINTENANCE NOW: titles in a client, the stop, files, start, LIVE with alerts on.
+5. MAINTENANCE on its own on the test server, then END MAINTENANCE: the batch is in the panel's journal (`panel_mods_batches`, kind `maintenance`).
+6. A server that hangs on its stop: KILL, SURE? KILL within 3 seconds while the page redraws every second; KILL is sent.
+7. During a batch, + JARS and ✕ on a staged jar: both refused with "A batch is running".
+8. On a phone: MAINT. and UNDO in the header, and a wrong code in the MAINTENANCE drawer shows its refusal inside the drawer.
+9. A game server with `webPanel.enabled = false` at start, then switched on in its network file: within 30 seconds its mod list is in `web_mods` and CHECK matches it.
+10. UNDO after adding a jar to one server's `mods` by SFTP: that server is refused with the jar's name, the others go ahead.
