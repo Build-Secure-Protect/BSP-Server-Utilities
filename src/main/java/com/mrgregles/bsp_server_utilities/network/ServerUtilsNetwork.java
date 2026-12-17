@@ -14,7 +14,7 @@ import java.util.List;
 
 /** The mod's channel: {@code bsp_server_utilities:main}. The server decides, the client displays. */
 public final class ServerUtilsNetwork {
-    private static final String PROTOCOL = "15"; // 15: copying tutorial points with what joins them (SU-204); 14: the LAG tab's loaded chunks (SU-149); 13: the staff screen's counts (SU-154); 12: tutorials (SU-138 to SU-144); 11: last seen in the staff window (SU-120); 10: private staff messages (SU-106); 9: Support BSP (SU-89); 8: the MOBS tab (SU-65); 7: Compact Machines rooms (SU-58, SU-59); 6: the staff web panel's notes counts (SU-38) and item pictures (SU-41)
+    private static final String PROTOCOL = "16"; // 16: referrals, the question after the rules and Server Perks (SU-236, SU-237); 15: copying tutorial points with what joins them (SU-204); 14: the LAG tab's loaded chunks (SU-149); 13: the staff screen's counts (SU-154); 12: tutorials (SU-138 to SU-144); 11: last seen in the staff window (SU-120); 10: private staff messages (SU-106); 9: Support BSP (SU-89); 8: the MOBS tab (SU-65); 7: Compact Machines rooms (SU-58, SU-59); 6: the staff web panel's notes counts (SU-38) and item pictures (SU-41)
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             ResourceLocation.fromNamespaceAndPath(BSPServerUtilities.MODID, "main"), () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);
 
@@ -256,6 +256,37 @@ public final class ServerUtilsNetwork {
         CHANNEL.messageBuilder(LagSamplePacket.class, id++, NetworkDirection.PLAY_TO_SERVER)
                 .encoder(LagSamplePacket::encode).decoder(LagSamplePacket::decode)
                 .consumerMainThread(LagSamplePacket::handle).add();
+        // referrals (SU-236, D1002 to D1026); protocol 16.
+        CHANNEL.messageBuilder(ReferralAskPacket.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(ReferralAskPacket::encode).decoder(ReferralAskPacket::decode)
+                .consumerMainThread(ReferralAskPacket::handle).add();
+        CHANNEL.messageBuilder(ReferralAnswerPacket.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(ReferralAnswerPacket::encode).decoder(ReferralAnswerPacket::decode)
+                .consumerMainThread(ReferralAnswerPacket::handle).add();
+        // Server Perks (SU-237, D1014 to D1019); still protocol 16.
+        CHANNEL.messageBuilder(PerksViewPacket.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(PerksViewPacket::encode).decoder(PerksViewPacket::decode)
+                .consumerMainThread(PerksViewPacket::handle).add();
+        CHANNEL.messageBuilder(PerksActionPacket.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(PerksActionPacket::encode).decoder(PerksActionPacket::decode)
+                .consumerMainThread(PerksActionPacket::handle).add();
+        // referral rewards (SU-239, D1011, D1015, D1024); still protocol 16.
+        CHANNEL.messageBuilder(RewardPopupPacket.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(RewardPopupPacket::encode).decoder(RewardPopupPacket::decode)
+                .consumerMainThread(RewardPopupPacket::handle).add();
+        CHANNEL.messageBuilder(RewardStatePacket.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(RewardStatePacket::encode).decoder(RewardStatePacket::decode)
+                .consumerMainThread(RewardStatePacket::handle).add();
+        CHANNEL.messageBuilder(RewardTakePacket.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(RewardTakePacket::encode).decoder(RewardTakePacket::decode)
+                .consumerMainThread(RewardTakePacket::handle).add();
+        // the /su REFERRALS tab (SU-240, D1010, D1025, D1026); still protocol 16.
+        CHANNEL.messageBuilder(AdminReferralsPacket.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(AdminReferralsPacket::encode).decoder(AdminReferralsPacket::decode)
+                .consumerMainThread(AdminReferralsPacket::handle).add();
+        CHANNEL.messageBuilder(AdminReferralsEditPacket.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(AdminReferralsEditPacket::encode).decoder(AdminReferralsEditPacket::decode)
+                .consumerMainThread(AdminReferralsEditPacket::handle).add();
     }
 
     /** Client to server. */

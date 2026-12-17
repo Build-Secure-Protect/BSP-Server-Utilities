@@ -20,6 +20,36 @@ boolean hide = com.mrgregles.bsp_server_utilities.api.StreamerMode.hidesNow("bsp
   - BSP-Teleport asks about both from **3.9.2**. With an earlier BSP-Teleport, Server Utilities hides the band and the portal screen whole in the stream.
 - New ids are added here when another mod asks for one (`Requests for Other Mods`).
 
+## Player referrals (`api.ReferralEvent`, server side)
+
+From 0.32.0, Server Utilities posts `com.mrgregles.bsp_server_utilities.api.ReferralEvent` on the Forge bus (`MinecraftForge.EVENT_BUS`), on the server thread, when a player referral changes. A mod that wants to give something extra for a referral, or count them, listens:
+
+```java
+MinecraftForge.EVENT_BUS.addListener((ReferralEvent.Paid e) -> {
+    // e.getReferrer() shared the code; e.getPlayer() played the hours with it
+});
+```
+
+- **`ReferralEvent.Used`**: a new player's code went in, at the question after the rules or later (Server Perks, or `/referral use <code>`). Posted on the server the new player is on.
+- **`ReferralEvent.Paid`**: the new player played the hours and the referral paid. Posted on the server that paid it, while the player is on it.
+- **Once for the network:** each is posted on one server only, so listening on every server never counts a referral twice. The other servers hear about it through Server Utilities' own storage, not through this event.
+- **Notifications only:** neither can be cancelled. The rewards set in the REFERRALS tab (items, Shatter Pieces, rank points, a kit) are already handled by Server Utilities. A listener that throws is logged and never stops the referral.
+- **Nothing is posted** for a code that belongs to nobody, NO CODE, a code entered again, or a staff CANCEL.
+- **Fields** (both kinds):
+
+| Method | What it holds |
+|---|---|
+| `MinecraftServer getServer()` | The server it happened on |
+| `UUID getPlayer()` | The new player, who entered the code |
+| `String getPlayerName()` | The new player's name at the time |
+| `UUID getReferrer()` | The player whose code it is |
+| `String getReferrerName()` | The referrer's name as it was when their code was made |
+| `String getCode()` | The code: six characters, upper case, no dash |
+| `int getMinutes()` | The hours the referral needs, in minutes, as set at the time (for `Paid`, the minutes played) |
+| `long getAtMs()` | When it happened, in epoch milliseconds |
+
+- **Server Utilities is optional for most mods:** listen through a class loaded only when `ModList.get().isLoaded("bsp_server_utilities")`, so the event class is never touched without the mod.
+
 
 
 ## Server images in chat (a text contract, not a Java API)

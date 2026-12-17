@@ -15,9 +15,10 @@ import java.util.UUID;
  * What the shared storage needs from a database: the notice table that carries messages between servers when Redis is
  * not there (or as its safety net), then each feature's own tables, added here as the feature is built. Private staff
  * messages (SU-105) have their methods in {@link com.mrgregles.bsp_server_utilities.talk.TalkStore}, which a world's save
- * also keeps on a server without shared storage.
+ * also keeps on a server without shared storage; referrals (SU-236) theirs in
+ * {@link com.mrgregles.bsp_server_utilities.referral.ReferralStore}, the same way.
  */
-public interface StorageBackend extends com.mrgregles.bsp_server_utilities.talk.TalkStore {
+public interface StorageBackend extends com.mrgregles.bsp_server_utilities.talk.TalkStore, com.mrgregles.bsp_server_utilities.referral.ReferralStore {
     /** A notice between servers; {@code id} is 0 until the table assigns one. */
     record Notice(long id, String uid, long createdAt, String source, String kind, String payload) {
     }

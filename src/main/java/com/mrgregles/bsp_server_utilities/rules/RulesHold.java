@@ -21,7 +21,8 @@ import net.minecraftforge.fml.common.Mod;
 /**
  * While a player is held by the rules popup (owner decision D8) they cannot use, break or place blocks, attack, pick up
  * or drop items, open containers, chat or run commands (except {@code /rules}, which shows the popup again), and nothing
- * can hurt them. Movement is held by {@link RulesService#tick}. Runs at HIGHEST so no other listener acts first.
+ * can hurt them. Movement is held by {@link RulesService#tick}. The referral question after the rules holds a new player
+ * the same way (SU-236), its movement by {@code ReferralService.tick}. Runs at HIGHEST so no other listener acts first.
  */
 @Mod.EventBusSubscriber(modid = BSPServerUtilities.MODID)
 public final class RulesHold {
@@ -29,7 +30,16 @@ public final class RulesHold {
     }
 
     private static boolean held(Entity entity) {
-        return entity instanceof ServerPlayer player && RulesService.isHeld(player.getUUID());
+        return entity instanceof ServerPlayer player && heldId(player);
+    }
+
+    /** Held by the rules popup, or by the referral question that follows it (SU-236). */
+    private static boolean heldId(ServerPlayer player) {
+        return RulesService.isHeld(player.getUUID()) || com.mrgregles.bsp_server_utilities.referral.ReferralService.isAsking(player.getUUID());
+    }
+
+    private static Component heldLine(ServerPlayer player) {
+        return Component.translatable(RulesService.isHeld(player.getUUID()) ? "message.bsp_server_utilities.rules.held" : "message.bsp_server_utilities.referral.held");
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
@@ -100,14 +110,14 @@ public final class RulesHold {
     public static void onChat(ServerChatEvent event) {
         if (held(event.getPlayer())) {
             event.setCanceled(true);
-            event.getPlayer().sendSystemMessage(Component.translatable("message.bsp_server_utilities.rules.held"));
+            event.getPlayer().sendSystemMessage(heldLine(event.getPlayer()));
         }
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onCommand(CommandEvent event) {
         ServerPlayer player = event.getParseResults().getContext().getSource().getPlayer();
-        if (player == null || !RulesService.isHeld(player.getUUID())) {
+        if (player == null || !heldId(player)) {
             return;
         }
         String typed = event.getParseResults().getReader().getString().trim();
@@ -118,6 +128,6 @@ public final class RulesHold {
             return;
         }
         event.setCanceled(true);
-        player.sendSystemMessage(Component.translatable("message.bsp_server_utilities.rules.held"));
+        player.sendSystemMessage(heldLine(player));
     }
 }

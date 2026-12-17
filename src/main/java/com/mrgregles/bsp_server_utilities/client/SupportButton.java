@@ -96,8 +96,8 @@ public final class SupportButton {
         for (var child : screen.children()) {
             if (child instanceof AbstractWidget w && w != self && w.visible) {
                 String name = w.getClass().getName();
-                if (name.equals(RG_CORNER) || name.equals(TalkButton.CORNER)) {
-                    continue; // BANNED and MESSAGE STAFF step past this key, not the other way round
+                if (name.equals(RG_CORNER) || name.equals(TalkButton.CORNER) || name.equals(PerksButton.CORNER)) {
+                    continue; // BANNED, MESSAGE STAFF and PERKS step past this key, not the other way round
                 }
                 blocked.add(new int[]{w.getX(), w.getY(), w.getWidth(), w.getHeight()});
                 if (name.equals(BSP_CORNER)) {

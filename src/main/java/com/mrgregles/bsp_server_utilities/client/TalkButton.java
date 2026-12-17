@@ -27,7 +27,7 @@ import java.util.List;
  * The MESSAGE STAFF key in the survival and creative inventory (owner decisions D650, D652 R5;
  * {@code tools/preview/talk_refined.html}): TEAM's dark key with a violet envelope, 66 x 14, shown only while staff have
  * a conversation open with the player, flashing red every half second while the newest line is from staff. It stands
- * right of SUPPORT BSP (where SUPPORT BSP would stand when there is no support link), placed every frame as SUPPORT BSP is:
+ * right of PERKS (after SUPPORT BSP, D1014), placed every frame as SUPPORT BSP is:
  * past every other widget, the inventory panel with its tab rows, and the open recipe book, down a row when the left half
  * is full, not drawn when no place is left. Region Guard's BANNED steps past it (request SU-RG2 keeps the order on narrow
  * windows). A click asks the server for the window ({@code /su talk}); the player may hide the key ({@code messageButton}).
@@ -98,7 +98,7 @@ public final class TalkButton {
                     continue; // BANNED steps past this key, not the other way round
                 }
                 blocked.add(new int[]{w.getX(), w.getY(), w.getWidth(), w.getHeight()});
-                if (name.equals(SupportButton.BSP_CORNER) || name.equals(SUPPORT_CORNER)) {
+                if (name.equals(SupportButton.BSP_CORNER) || name.equals(SUPPORT_CORNER) || name.equals(PerksButton.CORNER)) { // after PERKS (D1014)
                     if (w.getY() < rowY) {
                         rowY = w.getY();
                         rowEnd = w.getX() + w.getWidth() + GAP;

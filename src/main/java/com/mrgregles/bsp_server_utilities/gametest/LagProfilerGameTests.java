@@ -336,12 +336,17 @@ public class LagProfilerGameTests {
             h.assertTrue(asked != null && asked.payload().startsWith("q-4|alpha|PROFILE\n")
                     && LagResult.decodeProfile(asked.payload().substring(asked.payload().indexOf('\n') + 1)).running() != null, "a PROFILE ask naming this server is answered");
 
-            long before = logged(server, beta.uuid(), "sampled");
+            // the log outlives a test run: the newest line is compared, not a count within the newest 100 (which stops rising once full)
+            List<LogEntry> newestBefore = ActionLog.recent(server, 1, false, List.of(LogEntry.LAG_SAMPLE));
+            String before = newestBefore.isEmpty() ? "" : newestBefore.get(0).uid();
             alpha.deliverForTests(new StorageBackend.Notice(0, "n-6", System.currentTimeMillis(), "beta", LagProfiler.KIND_SAMPLE, "q-5|alpha|STOP|0|" + by));
             h.assertTrue(!LagProfiler.runningForTests(), "a STOP naming this server stops it");
             LagResult last = LagProfiler.profile().last();
             h.assertTrue(last != null && last.server().equals("alpha") && last.by().equals("beta_admin") && last.stoppedBy().equals("beta_admin"), "and keeps what it had: " + last);
-            h.assertTrue(logged(server, beta.uuid(), "sampled 0 of 30 s on alpha, stopped by beta_admin") == before + 1, "logged once on this server by who started it");
+            List<LogEntry> after = ActionLog.recent(server, 2, false, List.of(LogEntry.LAG_SAMPLE));
+            h.assertTrue(!after.isEmpty() && !after.get(0).uid().equals(before) && after.get(0).actorId().equals(beta.uuid())
+                    && after.get(0).text().contains("sampled 0 of 30 s on alpha, stopped by beta_admin") && (before.isEmpty() ? after.size() == 1 : after.get(1).uid().equals(before)),
+                    "logged once (one new line) on this server by who started it: " + after);
         } finally {
             if (LagProfiler.runningForTests()) {
                 LagProfiler.stop(server, beta);

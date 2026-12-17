@@ -55,6 +55,8 @@ public class BSPServerUtilities {
         com.mrgregles.bsp_server_utilities.players.PlayerCounter.registerNotices();
         com.mrgregles.bsp_server_utilities.support.SupportService.registerNotices(); // Support BSP (SU-89)
         com.mrgregles.bsp_server_utilities.tutorial.TutorialService.registerNotices(); // tutorials (SU-137)
+        com.mrgregles.bsp_server_utilities.referral.ReferralService.registerNotices(); // referrals: the referrer told on any server (SU-236)
+        com.mrgregles.bsp_server_utilities.referral.ReferralPayout.registerNotices(); // referrals paid and cancelled, on any server (SU-238)
         com.mrgregles.bsp_server_utilities.support.NetworkJoins.registerNotices(); // a join to the network or a move (SU-90)
         com.mrgregles.bsp_server_utilities.talk.TalkDelivery.register(); // private staff messages reaching players and staff on every server (SU-106)
         com.mrgregles.bsp_server_utilities.web.WebTalk.register(); // and the staff web panel, live (SU-109)
@@ -103,6 +105,7 @@ public class BSPServerUtilities {
             com.mrgregles.bsp_server_utilities.players.PlayerCounter.onServerStarted(e.getServer());
             com.mrgregles.bsp_server_utilities.support.SupportService.onServerStarted(e.getServer());
             com.mrgregles.bsp_server_utilities.tutorial.TutorialService.onServerStarted(e.getServer());
+            com.mrgregles.bsp_server_utilities.referral.ReferralService.onServerStarted(e.getServer()); // referrals begin with the network's first start on this version (SU-236)
             com.mrgregles.bsp_server_utilities.tutorial.TutorialRunner.retryWrites(e.getServer()); // places the table never took (audit of SU-146)
             com.mrgregles.bsp_server_utilities.tutorial.TutorialImages.init(() -> {
                 com.mrgregles.bsp_server_utilities.tutorial.TutorialRunner.picturesArrived(e.getServer());
@@ -159,6 +162,7 @@ public class BSPServerUtilities {
                 com.mrgregles.bsp_server_utilities.serverimages.ServerImages.onLogin(p);
                 com.mrgregles.bsp_server_utilities.web.WebNotes.sendTo(p);
                 com.mrgregles.bsp_server_utilities.players.LastSeen.onLogin(p); // their first row 10 s after arriving (SU-114)
+                com.mrgregles.bsp_server_utilities.referral.ReferralRewards.onLogin(p); // referral popups and the gold key, once the rules let them through (SU-239)
             }
         });
         MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent e) -> {
@@ -180,6 +184,9 @@ public class BSPServerUtilities {
         MinecraftForge.EVENT_BUS.addListener((TickEvent.ServerTickEvent e) -> {
             if (e.phase == TickEvent.Phase.END) {
                 RulesService.tick(e.getServer());
+                com.mrgregles.bsp_server_utilities.referral.ReferralService.tick(e.getServer()); // players at the referral question are held in place
+                com.mrgregles.bsp_server_utilities.referral.ReferralPayout.tick(e.getServer()); // a referral minute for everyone playing, and payouts (SU-238)
+                com.mrgregles.bsp_server_utilities.referral.ReferralRewards.tick(e.getServer()); // payout popups after the rules, expired stacks dropped (SU-239)
                 ImageService.tick(e.getServer());
                 StaffDirectory.tick(e.getServer());
                 com.mrgregles.bsp_server_utilities.log.ActionLog.tick(e.getServer());

@@ -2,6 +2,37 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+## [0.32.0] - 2026-12-17
+
+Player referrals and Server Perks. A new player who came through a friend enters the friend's code; once they've played the hours, both get the rewards the admins set. The network protocol is 16, so the modpack and every server update together. Audited before release by two independent reviews (the server side, and the packets and screens).
+
+### Added
+- The referral question after the rules (SU-236): a player new to the network (first joined since referrals began, with the player counter on) is asked "Did a player invite you?" after agreeing to the rules and before the tutorial offer, on a teal card with six character boxes, NO CODE and ENTER. They're held in place while asked, as the rules hold them. A code nobody has costs one of 5 tries; after the fifth the card closes as NO CODE with a chat line. A code that goes in shows whose it is and START PLAYING; the player who shared it gets a chat line on whichever server they're on. A player who logs out at the question is asked again at the next login, with the tries they had left. Players who joined before referrals began are never asked. The rows are in `<prefix>referrals` (or the world), and the network's settings in `<prefix>referral_settings`.
+- Referral codes (SU-236): one per player, 6 characters from letters and digits that can't be mistaken for one another (no 0, O, 1, I or L), made the first time they're asked for and kept; staff can give a player a new one, and the old one stops working at once. With shared storage they live in `<prefix>referral_codes`, unique across the network; without it, in the world.
+- Server Perks and settings (SU-237): a ★ PERKS key in the inventory's top left row, right after SUPPORT BSP and before MESSAGE STAFF, always shown on a server with this mod, opens a player screen with a side list of pages. `/perks`, `/referral` and an "Open Server Perks" key in Controls (none at first) open it too. REFERRALS shows the player's own code with COPY, how many used it and how far each friend has played; a new player who answered NO CODE can still enter a code there until they've played the hours, with the minutes left, or with `/referral use <code>`. After a code that belongs to nobody, the next one can be tried 3 seconds later. SETTINGS holds this mod's four switches from the client config (the SUPPORT BSP and MESSAGE STAFF keys, the Singleplayer and Multiplayer grids), kept on the computer. REWARDS holds the rewards waiting for the player (below).
+- Referrals' minutes and payout (SU-238): each minute a player is on any server of the network, not AFK and not held by the rules popup or the referral question, counts toward their referral's hours (1 h 30 m to start). It counts while they play with a code, and while they can still add one. When the hours are reached the referral is paid once, network-wide, keeping both rewards as they are set at that moment. The payout and its item stacks are saved together or not at all, and two servers paying the same player's referrals at once take turns, so the weekly cap holds. An optional weekly cap holds a payout back while the player who shared the code already has that many paid in the last 7 days. Staff can cancel a referral still playing (not a paid one), and both players are told.
+- Referral rewards (SU-239). When a referral pays:
+  - each item stack becomes a reward waiting for its player for 30 days (`<prefix>referral_claims`, one row per stack, taken once only across the network).
+  - Shatter Pieces go to the bank (BSP-Core), rank points to BSP-RankUp and a kit to BSP-Core's KITS, each skipped when its mod is missing on the server that pays. If that server stops before handing them over, another server does it 5 minutes later, once.
+  - Both players get a gold popup on whichever server they're on, or after the rules at their next login (and after BSP-InventorySync has restored their inventory, with or without the rules). It shows the stacks to click or TAKE ALL, what was really paid at once, how many stacks have room, and LATER. Taking gives only stacks that fit whole; the rest waits, and a stack for a player who logs out meanwhile stays owed.
+  - While anything waits, the PERKS key turns gold with the count of stacks and says when the first is gone. It opens Server Perks on REWARDS: a card per payout with the days left, TAKE, and "Take everything that fits".
+- The REFERRALS tab in `/su` (SU-240) holds the settings for the whole network:
+  - **Switch:** referrals on or off. This is the setup guide's new REFERRALS page.
+  - **Rules:** the hours to play, and an optional cap a week.
+  - **Rewards, one for each side:** up to nine stacks clicked from your own inventory with their data (a new stack must really be in your inventory, and the server keeps its own copy of it), Shatter Pieces, rank points and a BSP-Core kit (the list scrolls with the wheel). "Not saved", UNDO and SAVE.
+  - **Two admins at once:** if another admin saves while you have changes typed, the tab says so and SAVE waits for UNDO, so their change is never overwritten.
+- The same tab lists every referral, with filters, a search, the minutes played or when it was paid and what still waits, and who cancelled it.
+  - CANCEL (a referral still playing) and NEW CODE (for whoever shared the code) each take a second press.
+  - Every save, switch, cancel and new code goes to the Action Log, kind Referrals.
+  - Staff who can't open `/su` see the tab read-only with `/su referrals`.
+  - On a window too small for both columns, the tab says to make the window larger or the GUI scale smaller.
+- `ReferralEvent` for other mods (SU-241), on the Forge bus: `Used` when a new player's code goes in, and `Paid` when a referral pays, each posted once for the network, on the server where it happened, with both players, the code, the hours in minutes and the time. A staff cancel posts nothing. Documented in `docs/API.md`.
+
+### Changed
+- The network protocol is 16 (the referral question, Server Perks, the reward popup and the REFERRALS tab, SU-236 to SU-240).
+
 ## [0.31.1] - 2026-12-14
 
 A client fix for Streamer Mode's Spout2 output. Nothing on the server side changed: the network protocol is still 15, so a 0.31.1 client joins a 0.31.0 server and the other way round.

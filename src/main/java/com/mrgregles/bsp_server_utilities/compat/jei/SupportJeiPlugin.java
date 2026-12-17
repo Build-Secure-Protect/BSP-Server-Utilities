@@ -32,8 +32,9 @@ public class SupportJeiPlugin implements IModPlugin {
             @Override
             public Collection<Rect2i> getGuiExtraAreas() {
                 var screen = Minecraft.getInstance().screen;
-                java.util.List<Rect2i> out = new java.util.ArrayList<>(2);
-                for (int[] r : new int[][]{SupportButton.area(screen), com.mrgregles.bsp_server_utilities.client.TalkButton.area(screen)}) {
+                java.util.List<Rect2i> out = new java.util.ArrayList<>(3);
+                for (int[] r : new int[][]{SupportButton.area(screen), com.mrgregles.bsp_server_utilities.client.PerksButton.area(screen),
+                        com.mrgregles.bsp_server_utilities.client.TalkButton.area(screen)}) {
                     if (r != null) {
                         out.add(new Rect2i(r[0], r[1], r[2], r[3]));
                     }

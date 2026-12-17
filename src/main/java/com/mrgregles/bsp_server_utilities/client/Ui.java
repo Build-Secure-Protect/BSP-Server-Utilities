@@ -107,6 +107,9 @@ final class Ui {
     }
 
     /** A clickable box collected while drawing. */
+    /** How long a key pressed waits for the server's answer before it can be pressed again (an answer lost, a server moved). */
+    static final long PENDING_MS = 10_000;
+
     record Hit(int x, int y, int w, int h, Runnable action) {
         boolean contains(double mx, double my) {
             return mx >= x && mx < x + w && my >= y && my < y + h;

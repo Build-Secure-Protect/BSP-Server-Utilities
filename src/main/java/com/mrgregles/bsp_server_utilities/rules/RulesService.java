@@ -93,7 +93,7 @@ public final class RulesService {
 
     /** Whether the player is still at the gate or held by the popup (the setup card waits for both, D144). */
     public static boolean busy(UUID player) {
-        return GATES.containsKey(player) || HELD.containsKey(player);
+        return GATES.containsKey(player) || HELD.containsKey(player) || com.mrgregles.bsp_server_utilities.referral.ReferralService.busy(player); // the referral question comes next (SU-236)
     }
 
     /** Rules turned off: nobody waits at the gate or is held any more. */
@@ -291,7 +291,7 @@ public final class RulesService {
         }
         release(id);
         player.sendSystemMessage(Component.translatable("message.bsp_server_utilities.rules.agreed"));
-        com.mrgregles.bsp_server_utilities.tutorial.TutorialRunner.afterRules(player); // the tutorial offer comes next (D722)
+        com.mrgregles.bsp_server_utilities.referral.ReferralService.afterRules(player); // the referral question, then the tutorial offer (D722, SU-236)
         return Outcome.AGREED;
     }
 
@@ -306,7 +306,7 @@ public final class RulesService {
     /** Starts the gate for a player who just logged in. */
     public static void login(ServerPlayer player) {
         if (!enabled()) {
-            com.mrgregles.bsp_server_utilities.tutorial.TutorialRunner.afterRules(player); // nothing to agree to (D722)
+            com.mrgregles.bsp_server_utilities.referral.ReferralService.afterRules(player); // nothing to agree to: the referral question, then the tutorial offer (D722, SU-236)
             return;
         }
         MinecraftServer server = player.server;
@@ -349,7 +349,7 @@ public final class RulesService {
         GATES.remove(g.player.getUUID());
         check(g.player);
         if (!isHeld(g.player.getUUID())) {
-            com.mrgregles.bsp_server_utilities.tutorial.TutorialRunner.afterRules(g.player); // nothing to agree to (D722)
+            com.mrgregles.bsp_server_utilities.referral.ReferralService.afterRules(g.player); // nothing to agree to: the referral question, then the tutorial offer (D722, SU-236)
         }
     }
 
@@ -358,6 +358,7 @@ public final class RulesService {
     }
 
     public static void forget(UUID player) {
+        com.mrgregles.bsp_server_utilities.referral.ReferralService.forget(player);
         GATES.remove(player);
         HELD.remove(player);
         LEFT.remove(player);
@@ -403,6 +404,11 @@ public final class RulesService {
         return restoreHooked && ModList.get().isLoaded(SYNC_MOD);
     }
 
+    /** How long a login waits for BSP-InventorySync's restore before going on anyway (0 without it): referral popups wait too. */
+    public static int restoreWaitTicks() {
+        return waitsForRestore() ? ServerUtilsConfig.getOr(ServerUtilsConfig.RULES_RESTORE_TIMEOUT_TICKS, 400) : 0;
+    }
+
     /** Listens to BSP-InventorySync's restore event by class name, as BSP-Core's kits do; once, at server start. */
     public static void hookRestore() {
         if (restoreHooked || !ModList.get().isLoaded(SYNC_MOD)) {
@@ -413,6 +419,7 @@ public final class RulesService {
             Class<Event> type = (Class<Event>) Class.forName(RESTORE_EVENT);
             MinecraftForge.EVENT_BUS.addListener(EventPriority.NORMAL, false, type, e -> {
                 if (e instanceof PlayerEvent pe && pe.getEntity() instanceof ServerPlayer player) {
+                    com.mrgregles.bsp_server_utilities.referral.ReferralRewards.restored(player.getUUID()); // with the rules off too
                     settled(player);
                 }
             });

@@ -262,11 +262,16 @@ public class WebRaidKitsGameTests {
                 // the base slots, for the whole network, with the settings' stamp
                 long stamp = before.edited();
                 int want = before.baseSlots() == 20 ? 21 : 20;
-                long was = logged(server, "set the raid base slots to " + want);
+                // the log outlives a test run and this line repeats each run, so the newest line is compared, not a count
+                // (a count within the newest 200 stops rising once the world's log holds 200 such lines)
+                List<LogEntry> newest = ActionLog.recent(server, 1, false, List.of(LogEntry.RAID_KIT));
+                String was = newest.isEmpty() ? "" : newest.get(0).uid();
                 a = act(server, "ADMIN", "raidkit_base_slots", f("slots", want, "edited", stamp));
                 JsonObject st = a.data().getAsJsonObject().getAsJsonObject("settings");
                 h.assertTrue(a.ok() && a.message().equals("Saved: " + want + " for the whole network.") && st.get("baseSlots").getAsInt() == want && !st.get("fromConfig").getAsBoolean()
-                        && com.mrgregles.bsp_core.api.BspRaidKits.baseSlots() == want && logged(server, "set the raid base slots to " + want) == was + 1, "the base slots set, logged: " + a.message());
+                        && com.mrgregles.bsp_core.api.BspRaidKits.baseSlots() == want, "the base slots set: " + a.message());
+                LogEntry set = ActionLog.recent(server, 1, false, List.of(LogEntry.RAID_KIT)).get(0);
+                h.assertTrue(!set.uid().equals(was) && set.text().contains("set the raid base slots to " + want) && set.actor().contains("Ana_Mod (panel)"), "logged: " + set);
                 a = act(server, "ADMIN", "raidkit_base_slots", f("slots", 30, "edited", stamp));
                 h.assertTrue(!a.ok() && a.data().getAsJsonObject().get("stale").getAsBoolean() && a.data().getAsJsonObject().getAsJsonObject("settings").get("baseSlots").getAsInt() == want,
                         "an old stamp is refused, with the settings as they are: " + a.message());

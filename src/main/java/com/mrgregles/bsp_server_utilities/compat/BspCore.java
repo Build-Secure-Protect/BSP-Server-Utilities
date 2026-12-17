@@ -134,6 +134,73 @@ public final class BspCore {
         }
     }
 
+    // ------------------------------------------------------------------ referral rewards (SU-239, D1008)
+
+    /**
+     * Pays Shatter Pieces into the player's bank for a referral (BSP-Core's {@code BspBank.credit}, offline players
+     * included). False when BSP-Core or its bank call is missing, so the pieces were not paid.
+     */
+    public static boolean creditPieces(net.minecraft.server.MinecraftServer server, java.util.UUID player, long pieces, String reason) {
+        if (!isLoaded() || pieces <= 0) {
+            return false;
+        }
+        try {
+            com.mrgregles.bsp_core.api.BspBank.credit(server, player, pieces, "Referrals", reason, ok -> {
+                if (!ok) {
+                    BSPServerUtilities.LOGGER.warn("BSP-Server Utilities: BSP-Core's bank did not take a referral reward of {} pieces for {}", pieces, player);
+                }
+            });
+            return true;
+        } catch (LinkageError | RuntimeException e) {
+            BSPServerUtilities.LOGGER.warn("BSP-Server Utilities: BSP-Core's bank could not pay a referral reward: {}", e.toString());
+            return false;
+        }
+    }
+
+    /**
+     * Gives a BSP-Core kit as a reward ({@code BspKits.give}): delivered at once when it fits, else it waits in the player's
+     * KITS with BSP-Core's own WAITING card. False when BSP-Core is missing, too old, or the kit is unknown.
+     */
+    public static boolean giveKit(net.minecraft.server.MinecraftServer server, java.util.UUID player, String kit) {
+        if (!isLoaded() || kit.isEmpty()) {
+            return false;
+        }
+        try {
+            return com.mrgregles.bsp_core.api.BspKits.give(server, player, kit);
+        } catch (LinkageError | RuntimeException e) {
+            BSPServerUtilities.LOGGER.warn("BSP-Server Utilities: BSP-Core could not give the referral kit {}: {}", kit, e.toString());
+            return false;
+        }
+    }
+
+    /** Every kit as {id, name}, for the REFERRALS tab's kit picker; empty without BSP-Core. */
+    public static java.util.List<String[]> kitChoices(net.minecraft.server.MinecraftServer server) {
+        if (!isLoaded()) {
+            return java.util.List.of();
+        }
+        try {
+            java.util.List<String[]> out = new java.util.ArrayList<>();
+            for (com.mrgregles.bsp_core.api.BspKits.Detail d : com.mrgregles.bsp_core.api.BspKits.details(server)) {
+                out.add(new String[]{d.id(), d.name().isBlank() ? d.id() : d.name()});
+            }
+            return out;
+        } catch (LinkageError | RuntimeException e) {
+            return java.util.List.of();
+        }
+    }
+
+    /** A kit's name as BSP-Core shows it, or the id when it can't be read. */
+    public static String kitName(net.minecraft.server.MinecraftServer server, String kit) {
+        if (!isLoaded() || kit.isEmpty()) {
+            return kit;
+        }
+        try {
+            return com.mrgregles.bsp_core.api.BspKits.detail(server, kit).map(com.mrgregles.bsp_core.api.BspKits.Detail::name).filter(n -> !n.isBlank()).orElse(kit);
+        } catch (LinkageError | RuntimeException e) {
+            return kit;
+        }
+    }
+
     /** Calls {@code then(player, kitName, how)} when BSP-Core gives a kit (its {@code KitEvent.Given}); nothing without BSP-Core. */
     public static void onKitGiven(TriConsumer then) {
         if (!isLoaded() || kitHooked) {

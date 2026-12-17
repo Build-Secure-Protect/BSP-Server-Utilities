@@ -210,11 +210,29 @@ public class RulesGameTests {
             h.assertTrue(player.position().distanceTo(start) > 7, "a teleport-sized move (a landing) moves the anchor instead: " + player.position());
 
             RuleSet set = RulesService.rules(server);
+            com.mrgregles.bsp_server_utilities.referral.ReferralService.useForTests(System::currentTimeMillis, (p, o) -> {
+            }, p -> {
+            });
             RulesService.answer(player, agree(set, all(set)));
+            // new to the network: the referral question holds them the same way until they answer it (SU-236)
+            h.assertTrue(!RulesService.isHeld(player.getUUID()) && com.mrgregles.bsp_server_utilities.referral.ReferralService.isAsking(player.getUUID()),
+                    "after agreeing a new player is at the referral question");
+            ServerChatEvent asked = new ServerChatEvent(player, "hi", Component.literal("hi"));
+            MinecraftForge.EVENT_BUS.post(asked);
+            CommandEvent seed2 = new CommandEvent(d.parse("seed", source));
+            MinecraftForge.EVENT_BUS.post(seed2);
+            h.assertTrue(asked.isCanceled() && seed2.isCanceled(), "while asked, chat and commands are blocked as for the rules");
+            Vec3 at = player.position();
+            player.setPos(at.x + 1, at.y, at.z);
+            com.mrgregles.bsp_server_utilities.referral.ReferralService.tick(server);
+            h.assertTrue(player.position().distanceTo(at) < 0.01, "and a step is undone: " + player.position());
+            com.mrgregles.bsp_server_utilities.referral.ReferralService.answer(player,
+                    new com.mrgregles.bsp_server_utilities.network.ReferralAnswerPacket(com.mrgregles.bsp_server_utilities.network.ReferralAnswerPacket.Action.NO_CODE, ""));
             ServerChatEvent after = new ServerChatEvent(player, "hi", Component.literal("hi"));
             MinecraftForge.EVENT_BUS.post(after);
-            h.assertFalse(after.isCanceled(), "after agreeing they can chat");
+            h.assertFalse(after.isCanceled(), "after agreeing (and answering the referral question) they can chat");
         } finally {
+            com.mrgregles.bsp_server_utilities.referral.ReferralService.useReal();
             RulesService.forget(player.getUUID());
             RulesService.edit(server, s -> s.withRules(before.rules()));
             player.getInventory().clearContent();

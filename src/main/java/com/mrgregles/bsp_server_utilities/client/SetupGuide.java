@@ -284,6 +284,7 @@ final class SetupGuide {
             case STAFF -> Tr.t("admin.setup.about.staff");
             case RULES -> Tr.t("admin.setup.about.rules");
             case TUTORIAL -> Tr.t("admin.setup.about.tutorial");
+            case REFERRALS -> Tr.t("admin.setup.about.referrals");
             case LOG -> Tr.t("admin.setup.about.log");
             case AFK -> Tr.t("admin.setup.about.afk");
             case CHUNKS -> Tr.t("admin.setup.about.chunks");
@@ -301,6 +302,7 @@ final class SetupGuide {
             case STAFF -> Tr.t("admin.setup.feature.staff");
             case RULES -> Tr.t("admin.setup.feature.rules");
             case TUTORIAL -> Tr.t("admin.setup.feature.tutorial");
+            case REFERRALS -> Tr.t("admin.setup.feature.referrals");
             case LOG -> Tr.t("admin.setup.feature.log");
             case AFK -> Tr.t("admin.setup.feature.afk");
             case CHUNKS -> Tr.t("admin.setup.feature.chunks");

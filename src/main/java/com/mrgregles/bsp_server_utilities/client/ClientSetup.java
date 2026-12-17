@@ -48,6 +48,7 @@ public final class ClientSetup {
     public static void onKeys(net.minecraftforge.client.event.RegisterKeyMappingsEvent event) {
         StreamerMode.onKeys(event);
         ClientTutorialAdmin.onKeys(event); // path and area mode's keys (D742)
+        event.register(ClientPerks.KEY); // Server Perks, unassigned at first (D1018)
     }
 
     @SubscribeEvent

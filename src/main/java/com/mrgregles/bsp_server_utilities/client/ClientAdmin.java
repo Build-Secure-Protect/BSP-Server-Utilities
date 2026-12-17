@@ -62,6 +62,18 @@ public final class ClientAdmin {
         }
     }
 
+    /** The REFERRALS tab's data: to the /su panel, or the tab's own window ({@code /su referrals}, opened when asked). */
+    public static void referrals(com.mrgregles.bsp_server_utilities.network.AdminReferralsPacket packet) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen instanceof AdminScreen screen) {
+            screen.acceptReferrals(packet);
+        } else if (mc.screen instanceof ReferralsScreen screen) {
+            screen.accept(packet);
+        } else if (packet.open() && mc.player != null) {
+            mc.setScreen(new ReferralsScreen(packet));
+        }
+    }
+
     public static void counts(com.mrgregles.bsp_server_utilities.network.AdminCountsPacket packet) {
         if (Minecraft.getInstance().screen instanceof AdminScreen screen) {
             screen.acceptCounts(packet);

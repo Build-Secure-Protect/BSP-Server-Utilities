@@ -4007,3 +4007,259 @@ Eight findings, each checked against the code:
 **Untested against MySQL:** the `panel_sessions` and `panel_staff` columns, their `ALTER TABLE` on existing tables, and `saveVisit`. Check on the live panel after the update:
 - `SHOW COLUMNS FROM <prefix>panel_sessions LIKE 'trusted'` and `SHOW COLUMNS FROM <prefix>panel_staff LIKE 'seen_at'` each list one row.
 
+
+## 2026-12-17: referrals, the code and the question after the rules (SU-236; D1002 to D1012, D1023, D1026, D1028)
+The mod is **0.32.0** from here (D1028) and the network protocol is **16**: a 0.32.0 client cannot join a 0.31.x server, nor the other way round. The modpack and every server update together.
+
+**Running the six 2026-12-17 sections as one pass** (they were written task by task; this is the order that needs the fewest steps on a test network of two servers with shared storage, an Admin account, a second account to share a code and a brand new account):
+1. Update both servers and the client (this section, check 1). Check the new tables and columns: `<prefix>referral_settings`, `<prefix>referral_codes`, `<prefix>referrals` (with `rewards`, `told_referrer`, `told_new`) and `<prefix>referral_claims`.
+2. As the Admin, set referrals up in `/su` › REFERRALS (the SU-240 section, checks 1 to 4 and 8): rewards for both sides, and the hours at 0.05 (3 minutes) so a payout comes quickly.
+3. The second account opens ★ PERKS (the SU-237 section, checks 1 to 4, 7, 8 and 10) and copies its code.
+4. The brand new account meets the question (this section, checks 2 to 10), enters the code, and its friend gets the chat line.
+5. A second new account answers NO CODE and enters the code late (the SU-237 section, checks 5 and 6).
+6. Play the minutes and watch the payout (the SU-238 section, checks 1 to 3), then the popups and rewards (the SU-239 section).
+7. Back in `/su` › REFERRALS: the list, CANCEL and NEW CODE (the SU-240 section, checks 5 to 7 and 9), then a Moderator's view (check 7).
+8. Put the hours back to 1.5 and the cap to none. Without shared storage, repeat the short form on one server (this section, check 11).
+
+**Headless:** 417 GameTests pass (410 before). Seven are new, in `ReferralGameTests`:
+- codes: made once, unique, from the alphabet (no 0, O, 1, I or L), read in any case with spaces and dashes left out; NEW CODE, with the old code stopping at once; the world's save keeping codes and settings;
+- who is asked: a player whose first join is after referrals began; never a player from before, nor anyone while the player counter is off or referrals are off;
+- a code nobody has (and the player's own code) costs a try; the fifth closes the card as NO CODE with a chat line, and the tutorial offer comes next;
+- a code goes in (the row becomes playing, with the referrer and code), the card names whose it is (R1), and START PLAYING lets the tutorial offer come; NO CODE straight away;
+- a player who logs out at the question is asked again at the next login with the tries they had left;
+- the order: the rules, then the question, then the tutorial offer; with no rules, the question at once;
+- two servers on one database: one start for the network, the same code on both, the network's first-join list deciding who is new, the referrer's notice, the guarded change, NEW CODE across the network, and the database down (the question skipped this time).
+
+`RulesGameTests`' hold test now also checks that the question holds a new player as the rules do (chat, commands, a step undone) until they answer.
+
+**Fixed along the way:** `WebArenasGameTests`' loot-tier check counted lines among the newest 200 arena log lines. The test world keeps its log between runs, so once it held 200 the count stopped rising and the test failed on every run. It compares the newest line now.
+
+**Built but untested in game:** the card itself, and everything in a real client and on the live network. Checks:
+1. Update a test server and a client to 0.32.0 (both, or the client is refused at the join for the protocol). On a server with shared storage, the database gains `<prefix>referral_settings`, `<prefix>referral_codes` and `<prefix>referrals`.
+2. A player already on the network logs in: no question, the tutorial offer (if any) as before.
+3. A brand new account joins (player counter on): after AGREE on the rules, a teal card in the middle asks "Did a player invite you?", as in `tools/preview/referrals_refined.html` 1a. They can't move, chat or run commands except `/rules`; mobs can't hurt them.
+4. The boxes take only letters and digits from the code alphabet (typing 0, O, 1, I or L does nothing), Backspace removes one, Ctrl/Cmd+V pastes, ENTER lights only with 6 characters, and Enter presses it. Escape does nothing.
+5. A code nobody has: the boxes go red and the card says "No player has that code. 4 tries left." (1b). Typing again clears the red. After the fifth wrong code the card closes, chat says "You can still enter a code in PERKS ★ until you've played 1 h 30 m.", and the tutorial offer comes.
+6. A player already on the network gets their code with `/referral` (or ★ PERKS). A new account enters it in lower case: the card shows the code large in teal, "✓ That's <name>'s code." and START PLAYING (1c). If the code's owner is online on any server, they get an aqua chat line naming the new player and the hours.
+7. START PLAYING (or Enter, or Escape) closes the card, and the tutorial offer comes next.
+8. A new account logs out at the question and back in: after the rules, the card comes back with the tries they had left.
+9. Another screen opening over the card (another mod's popup, `/rules`): the card comes back when it closes.
+10. On a small window or GUI scale 4, the card shrinks to fit and stays readable.
+11. Without shared storage, the same on one server: the records are in the world (`data/bsp_server_utilities_referrals.dat`).
+
+**Known limit:** with the player counter turned off in the past, players from then have no first-join row, so they're counted as new the first time they log in with the counter on. The first-join tutorial has the same rule.
+
+## 2026-12-17: Server Perks, the PERKS key and late codes (SU-237; D1003, D1004, D1014 to D1019, D1026)
+Still 0.32.0 and protocol 16 (two new packets), so the modpack and every server update together.
+
+**Headless:** 421 GameTests pass (417 before). Four are new, in `PerksGameTests`:
+- a code entered late: it goes in for a new player who answered NO CODE, until they've played the hours (89 of 90 still in time; the hours from the settings). It's refused for a code nobody has, the player's own code, a player who isn't new, one who already has a code (naming who), a cancelled referral, a player at the question, and with referrals off;
+- the REFERRALS page: the code made the first time and kept; the counts and the friends list, newest first, without cancelled referrals or other players' ones; the box with the minutes played; ENTER on the page bringing back who invited them; referrals off; the view's byte round trip;
+- `/perks` and `/referral` open REFERRALS, and `/referral use <code>` takes a code late;
+- two servers on one database: a late code goes in once, the referrer's notice, a second code waiting while one is checked, and the database down.
+
+**Built but untested in game:** the PERKS key, the screen and the Controls key. Checks:
+1. Open the inventory, survival and creative: a dark **★ PERKS** key stands right after SUPPORT BSP (after BSP-Core's TEAM, KITS and HOLO when SUPPORT BSP is hidden), as in `tools/preview/referrals_refined.html` 3d. MESSAGE STAFF (during a conversation) and Region Guard's BANNED stand after it. SUPPORT BSP never moves for it. Its tooltip reads "Server Perks: referrals, rewards and settings".
+2. On a narrow window the keys wrap as before. With the recipe book open on a narrow window, PERKS hides like the others. JEI's and EMI's panels keep clear of it.
+3. Click PERKS: Server Perks opens over the inventory on REFERRALS (2a). It's a teal panel with a side list (★ SERVER PERKS, Referrals, Rewards, Settings, "Esc closes · a key for this in Controls"). Escape goes back to the inventory.
+4. REFERRALS for a player who isn't new: "Your code" shown large in teal, the same every time; COPY puts it on the clipboard and reads COPIED. With no friends yet, a line about sharing it. After friends use it, the Used, Playing and Paid tiles and the friends list with bars ("65 of 90 min") or a gold PAID <date> chip. The mouse wheel scrolls a long list.
+5. A new account that pressed NO CODE: REFERRALS shows "Did a player invite you?" with "90 minutes of play left to enter one" in gold (2b). Type a code (only code letters go in; paste works; Enter or ENTER sends). A wrong one shows red "No player has that code." A real one turns the box into "Invited by <name>" with the bar (2c), and the referrer gets a chat line. The bar rises as they play (the SU-238 section).
+6. `/referral use <code>` does the same from chat, with a chat answer. `/referral use` from a player who isn't new says codes are for new players.
+7. `/perks` and `/referral` open the screen from the game. In Controls, under BSP-Server Utilities, "Open Server Perks" has no key at first; set one and it opens the screen.
+8. SETTINGS: four switches (SUPPORT BSP key, MESSAGE STAFF key, Singleplayer grid, Multiplayer grid) showing the values in `config/bsp_server_utilities-client.toml`. A click changes and saves at once; the file shows the change. The SUPPORT BSP key goes or comes back the next time the inventory opens.
+9. REWARDS shows "Nothing is waiting for you." while nothing waits (rewards that wait: the SU-239 section).
+10. On a small window or GUI scale 4 the screen shrinks to fit and stays readable.
+11. On a server without this mod (or vanilla), the PERKS key isn't shown and the Controls key does nothing.
+
+**Known limit:** the name on a code is the one the player had when it was made. A player who renames is still shown under the old name on others' cards; the name isn't refreshed.
+
+## 2026-12-17: referrals' minutes, payout, weekly cap and CANCEL (SU-238; D1005 to D1007, D1009, D1026 R4, R5)
+Still 0.32.0 and protocol 16 (no new packets).
+
+**Headless:** 426 GameTests pass (421 before). Five are new, in `ReferralPayoutGameTests`:
+- minutes: one a minute for a player playing toward the hours, and for one with no code who is still in time for a late code; none while AFK or held by the rules; none for no row or a cancelled one; a row with no code stops at the hours; nothing with referrals off;
+- payout: paid once at the minute the hours are reached, with the rewards as set at that moment (an edit before counts, an edit after doesn't); never paid twice; the settings with rewards and the cap survive their encoding;
+- the weekly cap: a referrer already paid the cap's number in the last 7 days holds the payout back, full and still playing; it pays at the next minute once the cap allows; no cap holds nothing back;
+- CANCEL: only while playing (not twice, not a paid one, not a player with none), by whom kept, no more minutes after; the line both players get names the other;
+- two servers on one database: the same minute counted on both pays once, one notice; a second payout refused; a cancel's notice; the database down loses the minute and breaks nothing.
+
+**Fixed along the way:** `WebRaidKitsGameTests`' base-slots check and `LagProfilerGameTests`' stop check had the same fault as the arenas test fixed in SU-236. They counted lines among the newest 200 (or 100) of their kind, which stops rising once the test world's log is full. The raid-kit one failed this run. Both now compare the newest line. The suite passed twice in a row afterwards.
+
+**Built but untested in game or against MySQL:**
+- the `rewards` column and its `ALTER TABLE` on a table made before it;
+- the payout's single `UPDATE` with the cap counted in a derived table (it works on the memory store; MySQL may refuse the form);
+- the minute counter on a live server.
+
+Checks:
+1. On a test server with shared storage, a new account enters a code (or `/referral use`). Play: in Perks › REFERRALS the bar rises by one a minute, on any server of the network. It doesn't rise while AFK (`/afk`), nor while the rules popup or the question holds the player.
+2. To try a payout without waiting 90 minutes, set the hours to 0.05 (3 minutes) in `/su` › REFERRALS and SAVE; every server reads it at the next minute, without a restart. After 3 minutes of play the row turns `paid` (`SELECT state, paid_at, rewards FROM <prefix>referrals`), the new player's bar is gold, and the referrer's list shows PAID with the date. The server log says "Referral paid: …". No error appears in the log for the `UPDATE` (this is the MySQL check above).
+3. The weekly cap: set it to 1 in the tab, and have one referrer's second friend reach the hours within 7 days of the first's payout. It stays playing, full, until 7 days after the first payout.
+4. CANCEL: the SU-240 section, check 6.
+5. Put the hours back to 1.5 and the cap to none afterwards.
+
+## 2026-12-17: referral rewards, claims, the payout popup and the gold PERKS key (SU-239; D1008, D1011, D1012, D1015, D1024)
+Still 0.32.0 and protocol 16 (three new packets).
+
+**Headless:** 432 GameTests pass (426 before). Six are new, in `ReferralRewardsGameTests`:
+- a payout makes one owed stack per item for each side, kept 30 days and read back exactly as placed; pieces, points and the kit go to each side once; a paid referral pays nothing again;
+- the popup: nobody online, so it waits; at the next login (past the rules) the new player's card with their stack, the pieces and the hours, and the key's state; shown once only; the referrer's card names the new player with their own reward; a card's byte round trip with its stacks;
+- without BSP-Core and RankUp the payout and its stacks still happen, and the popup lists nothing those mods would have paid;
+- taking: only stacks that fit whole (a stack merges into a part stack and a free slot); what doesn't fit stays owed; the popup and Perks get what's left, and the key goes plain; a stack is never given twice; nobody takes another player's stack;
+- expiry: still there on the last day, gone after 30 days, can't be taken, dropped by the prune; Perks › REWARDS shows a card per payout with what it paid;
+- two servers: the stacks and the popup wait in the network's tables; a stack another server took isn't given again; a popup is marked shown once only.
+
+**Built but untested in game or against MySQL:**
+- the `referral_claims` table and the `told_referrer`/`told_new` columns;
+- BSP-Core's bank and kit calls and RankUp's points, with the real mods;
+- the popup, Perks › REWARDS and the gold key.
+
+Checks:
+1. Set rewards for both sides (items, pieces, points, a kit) in `/su` › REFERRALS (the SU-240 section, checks 1 and 2) and the hours low (the SU-238 section, check 2). A new account plays with a code until it pays.
+2. Both players online, on different servers: each gets a gold popup at once, as in `tools/preview/referrals_refined.html` 3a and 3b, unless another screen is open (it then comes when that closes). The referrer's says "<name> has played 1 h 30 m on BSP with your code."; the new player's thanks them for coming with the code, and their chat says "★ <referrer> gets a reward too, for inviting you."
+3. The ✓ lines: pieces paid (the bank's log shows "Referrals"), rank points (RankUp's progress shows them on the server that paid it), the kit waiting in BSP-Core's KITS (its WAITING card, or given at once if it fits).
+4. With a nearly full inventory the gold line says how many stacks have room. Clicking a stack takes it; TAKE ALL takes what fits; the rest stays. LATER and Escape lose nothing.
+5. Open the inventory: ★ PERKS is gold with the number of stacks waiting; its hover line says when the first is gone. A click opens Perks on REWARDS (2d): a card per payout with the date, the days left, the stacks, "paid: …" and TAKE; "Take everything that fits" at the top. The side list shows a gold count. When nothing is left, the key goes back to plain.
+6. A player offline when it pays gets the popup at their next login, after the rules (and after BSP-InventorySync has restored their inventory). It shows once only, on one server.
+7. A stack is given once only: leave some stacks waiting, move to another server and TAKE them there; back on the first server they're gone from REWARDS and never arrive twice.
+8. Without BSP-Core or RankUp on a server that pays, the popup leaves out their lines, and the server log says the part was skipped.
+
+**Known limits:**
+- Pieces, points and the kit are paid by the server that made the payout. RankUp points land on that server's RankUp ledger, as `RankUpApi.addPoints` keeps them.
+- If that server stops between the payout and the handover, another server hands them over 5 minutes later (SU-241). Only a stop in the moment between taking the handover on and paying (the same tick) loses those parts. The stacks are safe: they are saved with the payout.
+
+## 2026-12-17: the /su REFERRALS tab, the Action Log kind and the setup switch (SU-240; D1006 to D1010, D1025, D1026)
+Still 0.32.0 and protocol 16 (two new packets).
+
+**Headless:** 436 GameTests pass (432 before). Four are new, in `ReferralAdminGameTests`:
+- who: a player who isn't staff gets nothing; a Moderator sees the tab read-only, and SAVE or the switch are refused; `/su referrals` opens it on its own for a Moderator; an Admin may change it;
+- SAVE:
+  - saved for the network, keeping when referrals began, and logged (kind `referral`, with the hours, the cap and the items by name);
+  - a stack already in the reward may stay after it leaves the inventory;
+  - a new stack must be in the admin's inventory with its data and count, so a second copy, or the same item without its name, is refused by name;
+  - hours under a minute, an unknown kit, a no-change save and an over-size packet are each refused;
+- the switch is the setup guide's REFERRALS: off, nobody new is asked; logged; on again;
+- CANCEL (not a paid one) and NEW CODE (not by a Moderator, not for a player with no code), each logged; the list newest first with minutes, paid date and what still waits; the tab's byte round trip.
+
+**Built but untested in game:** the tab itself, the Moderator window and the setup guide's new page. Checks:
+1. `/su` as an Admin: REFERRALS under Players, violet, as `tools/preview/referrals_refined.html` 4a. Left: the switch, hours (1.5) and cap (empty reads "none"), the two rewards with nine slots, Pieces, Points and the kit picker, your inventory one row at a time (the wheel moves through the 4 rows), and "Not saved", UNDO and SAVE at the bottom.
+2. Click a reward's well to pick it (violet frame), then a stack in the inventory row: it goes into that reward with its count and name. Click a stack in a reward to take it out. Pick a kit from the list (BSP-Core's kits; "none" clears it). Type pieces and points. "Not saved" shows gold; UNDO puts everything back; SAVE says "Saved for the whole network." and the Action Log (`/su` LOG, or the staff panel) has a Referrals line.
+3. Hours "abc" or "0" turn the line red and SAVE stays dim.
+4. The switch: Off says referrals are off; a brand new account isn't asked for a code; `/su setup` shows Referrals off on its page. On again.
+5. Right: the chips (All, Playing, Paid, Cancelled) filter; "Find a player or code…" searches names and codes; playing rows have a teal bar and "65/90"; paid rows a gold PAID date and "Both taken" or "1 waiting · 26 d"; cancelled rows "Cancelled by <name>". The wheel scrolls the list.
+6. Pick a row: the line under the list gives the minutes, the code and the date it was used, and "on this server now" when the player is here. CANCEL (playing rows only) asks SURE? with a red line, and a second press within 3 seconds cancels: both players get the chat line. NEW CODE FOR <name> does the same and the old code stops working.
+7. A Moderator: `/su` refuses as before; `/su referrals` opens the tab in its own window, read-only (4b): the rewards as lines and stacks, "Admins and Owners change the rewards and settings.", no keys.
+8. The setup guide: Referrals is a page after Tutorials, with TURN OFF FEATURE and TURN ON.
+9. A reward with several heavy stacks (shulker boxes full of items) may be too large to send: SAVE says so in red instead of failing.
+
+**Built differently from the mock-up:**
+- "on Frostwarf now" says "on this server now", and only when the player is on the server you're on (the tab doesn't ask the other servers).
+- The list holds the newest 200 referrals.
+- The inventory row shows one of the 4 inventory rows at a time.
+
+## 2026-12-17: the referral event for other mods (SU-241; D1029)
+Still 0.32.0 and protocol 16 (no packet changed). `api.ReferralEvent` with `Used` and `Paid`, in `docs/API.md`.
+
+**Headless:** 439 GameTests pass (436 before). Three are new, in `ReferralEventGameTests`:
+- a code at the question posts one `Used` with the new player, the referrer, the code as stored, the hours in minutes and the time; a code nobody has, START PLAYING and NO CODE post nothing; a late code posts a second `Used`, and a wrong or repeated late code posts nothing;
+- a referral reaching the hours posts one `Paid` with the minutes played and the time it paid; a minute short, a minute after, and a staff CANCEL post nothing;
+- a listener that throws is logged, and the code still goes in at the question and late, and the payout still completes.
+
+**Built but untested live:** another mod listening on a real server, and two servers on one database (each event is posted only where it happened; the other server hears the notice, which posts nothing). No other BSP mod listens yet. Checks, for whoever adds a listener:
+1. A new account enters a code at the question: the listening mod sees one `Used` on that server, none on the others.
+2. The same account plays the hours: one `Paid`, on the server it was on at that minute.
+3. Staff CANCEL a referral still playing: nothing is posted.
+
+## 2026-12-17: the audit of referrals, server side (SU-241)
+Still 0.32.0 and protocol 16 (one answer added to the late code, WAIT). Two independent reviews: one of the server side, one of the packets and screens. This section covers the server's fixes. The screens' fixes are a separate task.
+
+**Fixed:**
+- **The payout:**
+  - It is one transaction with its item stacks, all or nothing. The referrer's code row is locked first, so two servers paying one referrer's referrals take turns and the weekly cap is counted after the other's payout. Before, it was one `UPDATE` with the cap in a derived table: it could deadlock, or overshoot the cap by one.
+  - A referral that fails to pay (a lost connection, a deadlock) no longer drops the minute's other payouts or their handover.
+- **The handover:**
+  - The server that pays takes the handover on in the table first (the new `handed` column on `<prefix>referrals`), then pays pieces, points and the kit, and keeps which of them were paid.
+  - A payout never handed over (its server stopped or failed) is handed over 5 minutes later by whichever server counts a minute, once.
+  - The popups list what was really paid, not what the viewer's server could pay.
+- **Taking stacks:** each stack is checked again when it is given. A player who logged out meanwhile, or a stack that no longer fits whole, stays owed with its days. Nothing is cut away in creative.
+- **Waiting for the inventory restore:** popups and taking wait for BSP-InventorySync's restore with the rules off too (before, only the rules popup waited).
+- **The referral question:**
+  - A quick logout and login while the question's row was read could leave the second login with no question and no tutorial offer.
+  - A code that went in as the player logged out is still told to the referrer and still posts `ReferralEvent.Used`.
+  - A code entered after referrals were turned off closes the card as NO CODE.
+- **Late codes:** after a code that belongs to nobody, the next can be tried 3 seconds later (codes could be guessed by the thousand). Server Perks is read at most twice a second per player.
+- **SAVE in the tab:** a new reward stack is kept as the server reads it, not as the bytes the client sent.
+
+**Headless:** 446 GameTests pass, twice in a row (439 before). Seven are new, in `ReferralAuditGameTests`:
+- payouts and stacks go together, and one that fails spares the rest;
+- the handover keeps what it paid, and a late handover happens once;
+- a take waits for the restore, and a player who left keeps the stacks owed;
+- an earlier login never spoils the next, and a code in as the player leaves is still told;
+- the card closes when referrals are turned off;
+- the late-code wait and the screen's rate;
+- SAVE's own copy.
+
+`PerksGameTests` and `ReferralEventGameTests` clear the wait where they check answers in a row.
+
+**Built but untested against MySQL or live:**
+- the `handed` column and its `ALTER TABLE` (payouts already in a development database count as handed over);
+- the transaction with `SELECT … FOR UPDATE`;
+- the late handover across two servers;
+- the restore wait with the real BSP-InventorySync.
+
+Checks:
+1. On a development database from before this change, start a server: `SHOW COLUMNS FROM <prefix>referrals LIKE 'handed'` lists one row. Old paid rows read 255, and nothing is handed over again.
+2. A payout with the hours at 0.05 (the SU-238 section, check 2): its row has `handed` with 2 set (for example 2 + 4 + 16 + 32 = 54 for pieces and a kit for the referrer and pieces for the new player). The popup lists only what was paid.
+3. On a server without BSP-RankUp, let a referral pay with points in its reward: neither popup lists the points, on any server.
+4. To see a late handover: let a referral pay, and stop that server within a second of the "Referral paid" log line (hard to time; or set `handed = 0` on a paid row by hand). Five minutes later another server's log says "handed over here", and the pieces arrive once.
+5. With the rules turned off and BSP-InventorySync on, a player with a waiting payout logs in. The popup comes after their inventory is back, not before.
+6. In Perks › REFERRALS, as a new player with no code, enter a wrong code and at once another: "Wait a few seconds before trying another code." in red. Three seconds later it is checked.
+7. Press TAKE ALL and log out at once: on the next login the stacks are still in Perks › REWARDS.
+
+**Not fixed, known limits:**
+- Each server counts its own minute, so a player who switches servers often may have a minute counted twice now and then.
+- A popup marked shown is not shown if the player logs out in the moment before it is sent. The stacks stay in Perks › REWARDS and on the gold key.
+- A payout held back by the weekly cap gets the rewards as set when it pays, not when the hours were reached (the owner's choice, D1030).
+
+## 2026-12-17: the audit of referrals, screens and packets (SU-241)
+Still 0.32.0 and protocol 16. These are the fixes from the second review (packets and screens).
+
+**Fixed:**
+- **The REFERRALS tab:**
+  - It refreshes every 5 seconds but makes its boxes again only when a value changed, so typing in FIND, or any box, keeps going.
+  - **Two admins:** if another admin saves while you have changes typed, the footer says so in red and SAVE stays dim until UNDO. The server also refuses a SAVE made from settings saved over since ("Another admin saved these settings first."). Before, the other admin's change was overwritten without a word.
+  - FIND goes on its own line under the chips when the page is too narrow for both; before, it lay over the chips.
+  - The kit picker scrolls with the wheel (▲ ▼ show more); before, only the first 7 kits could be picked.
+  - The chosen row's CANCEL and NEW CODE end above the setup guide's footer. A tab key reaching into the footer can no longer be pressed through the guide's keys.
+  - A window too small for both columns (under about 412 × 200 scaled pixels) shows a line asking for a larger window or a smaller GUI scale, instead of overlapping parts.
+  - Numbers out of range (pieces over 1,000,000,000, points over 1,000,000) say so in red; before, SAVE only stayed dim.
+  - Labels are fitted to their space.
+- **The payout popup:** stacks taken in Perks › REWARDS leave the popups waiting, and the one open. A popup whose stacks are all gone closes, and one whose take finds them gone elsewhere closes instead of locking its keys.
+- **Never stuck on "Checking…":**
+  - The question card, the popup, Perks and the tab's SAVE work again after 10 seconds without an answer.
+  - The server answers every press on the question card: a card it isn't asking for closes.
+  - The card is forgotten on a move to another server too.
+- **The tab's answer:** an item name over 64 characters (in "That item isn't in your inventory") is cut with …; before, the answer failed and SAVE stayed dim.
+- **Smaller fixes:** Backspace and paste clear the red on the question card. The Controls key opens Perks on REWARDS while rewards wait, as the inventory key does. Labels in Perks are fitted.
+
+**Headless:** 449 GameTests pass, twice in a row (446 before). Three are new, in `ReferralScreensGameTests`:
+- a SAVE from settings another admin saved over is refused, theirs kept, and a SAVE from the newest saves;
+- the card always gets an answer (CLOSE when not asked, the card as it stands for a press that changes nothing);
+- the tab's answer carries an item name of any length.
+
+**Built but untested in game** (everything on this list is client-side). Checks:
+1. Two admins with `/su` › REFERRALS open:
+   - Ana changes the hours without saving, and Bo saves another change. Within 5 seconds Ana's footer says in red that another admin saved; SAVE is dim. UNDO shows Bo's values.
+   - With nothing typed, Ana's tab simply shows Bo's values.
+2. Type in FIND for more than 5 seconds: the box keeps the focus and the text.
+3. At GUI scale 3 on 1366 × 768 (or a narrow window): FIND sits on its own line under the chips, and nothing overlaps.
+4. With more than 7 BSP-Core kits: the picker shows 8 lines, the wheel scrolls it, and ▲ ▼ show more.
+5. Make the window small (GUI scale 4 on 1280 × 720): the tab shows the line about a larger window; back to normal, the tab is whole again.
+6. `/su setup`, the REFERRALS page, a row picked: CANCEL and NEW CODE are visible above the guide's footer, and clicking the guide's keys never presses them.
+7. Type 2000000000 in Pieces: the footer says pieces go up to 1,000,000,000, in red.
+8. Payout popups waiting while the inventory is open: open Perks › REWARDS from the gold key, "Take everything that fits", close. The popup either doesn't come (all taken) or shows only what is left. Pressing TAKE ALL on a popup whose stacks were taken elsewhere closes it.
+9. Question card:
+   - type a wrong code: red; Backspace or paste clears it;
+   - press ENTER while the server is stopped or lagging: after 10 seconds the keys work again.
+10. With rewards waiting, the "Open Server Perks" key in Controls opens REWARDS.
+
+**Known limit:** a popup in the queue is dropped if the question card or Perks replaces it while it is open. Its stacks wait in Perks › REWARDS and on the gold key.

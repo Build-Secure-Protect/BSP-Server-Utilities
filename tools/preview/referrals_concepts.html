@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Player referrals and Server Perks: concepts (sets CB, CC, CD)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;600&display=swap">
+<style>
+/* Sets CB, CC, CD (SU-235; D1002 to D1019). Every frame is the game window at 480 x 270 GUI px, drawn at 1.5x. Sample players, codes and rewards. */
+:root{ --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --fg:#e8eaf0; --muted:#9aa3b5; --acc:#19d3b0; --board:#0b0d11;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif; --mono:"IBM Plex Mono",ui-monospace,monospace; color-scheme:dark; }
+body{ background:var(--bg); color:var(--fg); font-family:var(--body); margin:0; font-size:14px; line-height:1.5; }
+.wrap{ max-width:1520px; margin:0 auto; padding:28px 16px 60px; display:flex; flex-direction:column; gap:34px; }
+h1{ font-size:30px; margin:0; } h2{ font-size:21px; margin:0; color:var(--acc); } h3{ font-size:16px; margin:0; color:#ffd23a; }
+.lede{ color:var(--muted); margin:6px 0 0; max-width:96ch; }
+.set{ border-top:2px solid var(--line); padding-top:18px; display:flex; flex-direction:column; gap:22px; }
+.opt{ display:flex; flex-direction:column; gap:10px; }
+.stage{ background:var(--board); border-radius:4px; padding:14px; display:flex; gap:16px; flex-wrap:wrap; align-items:flex-start; }
+.cap{ font-size:12.5px; color:var(--muted); max-width:720px; line-height:1.5; }
+.cap b{ color:var(--fg); }
+.lab{ font:600 11px var(--mono); color:var(--muted); letter-spacing:.06em; }
+.scene{ display:flex; flex-direction:column; gap:6px; }
+
+/* ---------- the game window ---------- */
+.gw{ position:relative; width:720px; height:405px; overflow:hidden; border-radius:3px; flex:none; }
+.g{ position:absolute; left:0; top:0; width:480px; height:270px; transform:scale(1.5); transform-origin:0 0; overflow:hidden;
+  background:linear-gradient(160deg,#41603a,#2b3f27 45%,#4a6d9c); font:500 7px/1.3 var(--body); color:#E6EAF2; }
+.g::before{ content:""; position:absolute; inset:0; background:rgba(14,16,18,.62); }
+.g.bright::before{ background:rgba(14,16,18,.25); }
+.g > *{ position:absolute; }
+.pn{ background:#10151C; box-shadow:0 0 0 1px #2A2F3A; box-sizing:border-box; display:flex; flex-direction:column; gap:5px; padding:7px 8px; }
+.pn.q{ box-shadow:0 0 0 1px #19D3B0; } .pn.v{ box-shadow:0 0 0 1px #B58CFF; } .pn.gd{ box-shadow:0 0 0 1px #FFD23A; }
+.t{ font:600 8.5px Oswald,var(--body); letter-spacing:.14em; text-transform:uppercase; color:#19D3B0; white-space:nowrap; }
+.t.v{ color:#B58CFF; } .t.gd{ color:#FFD23A; } .t.sm{ font-size:6.5px; letter-spacing:.12em; }
+.m{ color:#9AA3B5; } .q{ color:#19D3B0; } .gd{ color:#FFD23A; } .vv{ color:#B58CFF; } .r{ color:#FF6B5C; } .ok{ color:#8FE04A; } .i{ color:#6B7180; }
+.s6{ font-size:6px; } .s55{ font-size:5.5px; } .s8{ font-size:8px; } .b{ font-weight:600; } .mono{ font-family:var(--mono); }
+.row{ display:flex; align-items:center; gap:4px; } .col{ display:flex; flex-direction:column; gap:4px; } .grow{ flex:1; min-width:0; } .sp{ margin-left:auto; }
+.k{ display:inline-grid; place-items:center; height:13px; padding:0 6px; background:#2A2F3A; color:#E6EAF2; font:600 6px Oswald,var(--body); letter-spacing:.1em; text-transform:uppercase; white-space:nowrap; box-sizing:border-box; }
+.k.q{ background:#19D3B0; color:#06231d; } .k.v{ background:#B58CFF; color:#120d1c; } .k.gf{ background:#FFD23A; color:#231c02; }
+.k.gh{ background:transparent; box-shadow:inset 0 0 0 1px #2A2F3A; color:#9AA3B5; } .k.ql{ background:transparent; box-shadow:inset 0 0 0 1px #19D3B0; color:#19D3B0; }
+.k.vl{ background:transparent; box-shadow:inset 0 0 0 1px #B58CFF; color:#B58CFF; } .k.rl{ background:transparent; box-shadow:inset 0 0 0 1px #5a2a2a; color:#FF6B5C; }
+.k.big{ height:16px; padding:0 10px; font-size:7px; } .k.sm{ height:10px; padding:0 4px; font-size:5px; } .k.off{ opacity:.4; }
+.well{ background:#0C0E12; box-shadow:inset 0 0 0 1px #2A2F3A; box-sizing:border-box; }
+.code6{ display:flex; gap:3px; } .code6 i{ width:16px; height:20px; background:#0C0E12; box-shadow:inset 0 0 0 1px #2A2F3A; display:grid; place-items:center; font:600 10px var(--mono); font-style:normal; color:#E6EAF2; }
+.code6 i.cur{ box-shadow:inset 0 0 0 1px #19D3B0; } .code6.big i{ width:20px; height:24px; font-size:13px; color:#19D3B0; }
+.inp{ height:13px; display:flex; align-items:center; padding:0 4px; background:#0C0E12; box-shadow:inset 0 0 0 1px #2A2F3A; color:#E6EAF2; font-size:6.2px; box-sizing:border-box; white-space:nowrap; overflow:hidden; }
+.inp.f{ box-shadow:inset 0 0 0 1px #19D3B0; } .inp.fv{ box-shadow:inset 0 0 0 1px #B58CFF; }
+.lbl{ font:600 5.2px Oswald,var(--body); letter-spacing:.12em; color:#6B7180; text-transform:uppercase; white-space:nowrap; }
+.bar{ height:4px; background:#2A2F3A; position:relative; } .bar b{ position:absolute; left:0; top:0; bottom:0; background:#19D3B0; } .bar.gd b{ background:#FFD23A; }
+.chip{ display:inline-flex; align-items:center; height:8px; padding:0 3px; font:600 4.8px Oswald,var(--body); letter-spacing:.08em; text-transform:uppercase; box-shadow:inset 0 0 0 1px #2A2F3A; color:#9AA3B5; white-space:nowrap; }
+.chip.q{ color:#19D3B0; box-shadow:inset 0 0 0 1px rgba(25,211,176,.5); } .chip.gd{ color:#FFD23A; box-shadow:inset 0 0 0 1px rgba(255,210,58,.5); } .chip.r{ color:#FF6B5C; box-shadow:inset 0 0 0 1px rgba(255,107,92,.5); } .chip.ok{ color:#8FE04A; box-shadow:inset 0 0 0 1px rgba(143,224,74,.5); }
+.ln{ display:flex; align-items:center; gap:4px; padding:3px 4px; box-shadow:inset 0 -1px 0 #1A1F27; white-space:nowrap; overflow:hidden; }
+.ln.sel{ background:#162a26; box-shadow:inset 2px 0 0 #19D3B0; } .ln.selv{ background:#1e1830; box-shadow:inset 2px 0 0 #B58CFF; }
+.side{ display:flex; flex-direction:column; gap:1px; } .side .ln{ font-size:6.5px; box-shadow:none; padding:3px 6px; }
+.tabs{ display:flex; gap:2px; } .tab{ height:13px; padding:0 8px; display:grid; place-items:center; background:#1A1F27; color:#9AA3B5; font:600 6px Oswald,var(--body); letter-spacing:.1em; text-transform:uppercase; }
+.tab.on{ background:#19D3B0; color:#06231d; } .tab.onv{ background:#B58CFF; color:#120d1c; }
+.tile{ background:#0C0E12; box-shadow:inset 0 0 0 1px #2A2F3A; padding:3px 5px; display:flex; flex-direction:column; gap:1px; }
+.tile b{ font:600 11px var(--mono); color:#E6EAF2; } .tile.q b{ color:#19D3B0; } .tile.gd b{ color:#FFD23A; }
+.sw{ width:16px; height:8px; border-radius:4px; background:#2A2F3A; position:relative; flex:none; } .sw::after{ content:""; position:absolute; top:1px; left:1px; width:6px; height:6px; border-radius:50%; background:#6B7180; }
+.sw.on{ background:#B58CFF; } .sw.on::after{ left:9px; background:#120d1c; } .sw.onq{ background:#19D3B0; } .sw.onq::after{ left:9px; background:#06231d; }
+/* slots and items */
+.slots{ display:grid; gap:1px; } .slots i{ width:16px; height:16px; background:#0C0E12; box-shadow:inset 0 0 0 1px #2A2F3A; position:relative; display:block; font-style:normal; }
+.slots i[data-c]::before{ content:""; position:absolute; inset:3px; border-radius:1px; background:var(--c); box-shadow:inset 0 0 0 1px rgba(0,0,0,.35), inset 1px 1px 0 rgba(255,255,255,.25); }
+.slots i[data-n]::after{ content:attr(data-n); position:absolute; right:1px; bottom:0; font:600 5.5px var(--mono); color:#fff; text-shadow:1px 1px 0 #3f3f3f; }
+.slots i.hot{ box-shadow:inset 0 0 0 1px #19D3B0; } .slots i.gone{ opacity:.25; } .slots i.hv{ box-shadow:inset 0 0 0 1px #B58CFF; }
+/* the vanilla inventory and its corner keys */
+.inv{ width:176px; height:166px; background:#c6c6c6; box-shadow:inset 2px 2px 0 #fff, inset -2px -2px 0 #555; border-radius:2px; }
+.inv .vs{ position:absolute; width:16px; height:16px; background:#8b8b8b; box-shadow:inset 1px 1px 0 #373737, inset -1px -1px 0 #fff; }
+.inv .vs[data-c]::before{ content:""; position:absolute; inset:3px; background:var(--c); box-shadow:inset 0 0 0 1px rgba(0,0,0,.35); }
+.inv .pm{ position:absolute; left:26px; top:8px; width:49px; height:70px; background:#000; }
+.inv .tx{ position:absolute; left:97px; top:6px; font-size:7px; color:#404040; }
+.ck{ height:14px; box-sizing:border-box; background:rgba(16,21,28,.94); box-shadow:inset 0 0 0 1px #2A2F3A; display:grid; place-items:center; font:500 6px var(--body); color:#9AA3B5; white-space:nowrap; }
+.ck.hot{ box-shadow:inset 0 0 0 1px #19D3B0; color:#19D3B0; }
+.ck.gold{ color:#FFD23A; box-shadow:inset 0 0 0 1px #FFD23A; background:#2a2410; }
+.ck .st{ margin-right:2px; } .ck .hrt{ color:#FF6B8A; margin-right:2px; } .ck .n{ display:inline-grid; place-items:center; min-width:7px; height:7px; border-radius:4px; background:#FFD23A; color:#231c02; font:700 5px var(--mono); margin-left:3px; padding:0 1px; }
+.tip{ background:#100010; box-shadow:inset 0 0 0 1px #5000ff; color:#fff; font-size:6px; padding:3px 4px; white-space:nowrap; }
+.toast{ background:#10151C; box-shadow:0 0 0 1px #FFD23A; padding:5px 7px; display:flex; gap:5px; align-items:center; }
+.mcchat{ font-family:var(--mono); font-size:6px; background:rgba(0,0,0,.5); color:#fff; padding:2px 4px; display:flex; flex-direction:column; gap:1px; }
+.mcchat .go{ color:#FFAA00; } .mcchat .aq{ color:#55FFFF; } .mcchat .gr{ color:#AAAAAA; }
+.hint{ font-size:5.5px; color:#6B7180; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Player referrals and Server Perks: three concepts per set</h1>
+  <p class="lede">SU-235. These follow the decisions D1002 to D1019:
+  <br>· A 6-character code for each player.
+  <br>· New players are asked for a code after AGREE, and can still enter one with <span class="mono">/referral use</span> or in Perks until they've played 1 h 30 m.
+  <br>· AFK minutes don't count toward the hours.
+  <br>· Rewards can be items, Shatter Pieces, a BSP-Core kit and RankUp points. Unclaimed items expire after 30 days.
+  <br>· A permanent PERKS key (★) sits after SUPPORT BSP. It turns gold with a count while a reward waits, and opens the REWARDS page. There's no separate REWARD key.
+  <br>· Perks has three pages: REFERRALS, REWARDS and SETTINGS.
+  <br>· A REFERRALS tab in <span class="mono">/su</span> is edited by Admins and Owners and read by Moderators.
+  <br>Players' screens use the teal player colours; the <span class="mono">/su</span> tab uses the admin violet. Pick one concept per set (CB, CC, CD), or mix them; I'll draw the refined page from your picks.</p>
+</header>
+
+<!-- ======================================================= CB ======================================================= -->
+<section class="set">
+  <h2>Set CB · The code question after AGREE, and the Server Perks screen</h2>
+  <p class="cap">Each concept shows the question a new player sees straight after AGREE on the rules, and the Perks screen open on REFERRALS. The tutorial offer waits until the question is answered.</p>
+
+  <!-- CB A -->
+  <div class="opt">
+    <h3>CB A · A card, and a full screen with a side list</h3>
+    <div class="stage">
+      <div class="scene"><span class="lab">The question, after AGREE</span>
+        <div class="gw"><div class="g">
+          <div class="pn q" style="left:130px;top:58px;width:220px;height:154px;gap:7px">
+            <div class="t">Did a player invite you?</div>
+            <div class="m" style="font-size:6.5px">Type their code. Once you've played 1 h 30 m on BSP, you both get a reward.</div>
+            <div class="code6" style="justify-content:center;margin-top:3px"><i>K</i><i>7</i><i>Q</i><i class="cur">M</i><i></i><i></i></div>
+            <div class="hint" style="text-align:center">Letters and numbers, 6 of them</div>
+            <div class="row" style="justify-content:center;gap:5px;margin-top:2px"><span class="k gh big">No code</span><span class="k q big">Enter</span></div>
+            <div class="hint" style="text-align:center">No code now? You can still enter one in PERKS (★ in your inventory) until you've played 1 h 30 m.</div>
+          </div>
+        </div></div>
+      </div>
+      <div class="scene"><span class="lab">Server Perks, on REFERRALS</span>
+        <div class="gw"><div class="g">
+          <div class="pn q" style="left:20px;top:14px;width:440px;height:242px;padding:0;gap:0;flex-direction:row">
+            <div class="side" style="width:96px;padding:8px 0;box-shadow:inset -1px 0 0 #2A2F3A">
+              <div class="t sm" style="padding:0 8px 6px">★ Server Perks</div>
+              <div class="ln sel">Referrals</div><div class="ln">Rewards</div><div class="ln">Settings</div>
+              <div class="hint" style="padding:0 8px;margin-top:auto">P opens this (set in Controls)</div>
+            </div>
+            <div class="col grow" style="padding:8px 10px;gap:6px">
+              <div class="row"><span class="t">Referrals</span><span class="sp m s6">Bring a friend: you both get a reward when they've played 1 h 30 m</span></div>
+              <div class="row" style="gap:8px">
+                <div class="col"><span class="lbl">Your code</span><div class="row" style="gap:5px"><div class="code6 big"><i>R</i><i>4</i><i>T</i><i>N</i><i>8</i><i>W</i></div><span class="k ql">Copy</span></div></div>
+                <div class="row sp" style="gap:3px"><div class="tile"><span class="lbl">Used</span><b>4</b></div><div class="tile q"><span class="lbl">Playing</span><b>2</b></div><div class="tile gd"><span class="lbl">Paid</span><b>2</b></div></div>
+              </div>
+              <div class="lbl">Friends who used it</div>
+              <div class="well col" style="gap:0;padding:2px">
+                <div class="ln"><span class="b" style="width:60px">Pixl</span><div class="bar grow"><b style="width:72%"></b></div><span class="m s6" style="width:70px;text-align:right">65 of 90 min</span></div>
+                <div class="ln"><span class="b" style="width:60px">TallyHo</span><div class="bar grow"><b style="width:18%"></b></div><span class="m s6" style="width:70px;text-align:right">16 of 90 min</span></div>
+                <div class="ln"><span class="b" style="width:60px">Juniper_K</span><span class="chip gd">Paid 14 Dec</span><span class="sp m s6">reward taken</span></div>
+                <div class="ln"><span class="b" style="width:60px">Vexa</span><span class="chip gd">Paid 9 Dec</span><span class="sp gd s6">reward waiting in REWARDS</span></div>
+              </div>
+              <div class="hint">Minutes count on any BSP server, not while AFK.</div>
+            </div>
+          </div>
+        </div></div>
+      </div>
+    </div>
+    <p class="cap"><b>A:</b> The question is a small teal card in the middle of the screen, like the rules popup. It has six character boxes (the next one outlined), ENTER and NO CODE, and a line saying where to enter a code later.
+    <br><b>Perks</b> nearly fills the screen, with a side list of pages on the left, as <span class="mono">/su</span> has. REFERRALS shows:
+    <br>· your code, large, with COPY;
+    <br>· three counts: used, playing toward their hours, and paid;
+    <br>· each friend with a bar out of 90 minutes, or the day they were paid.
+    <br>A wrong code turns the boxes red and says "No player has that code: 4 tries left".</p>
+  </div>
+
+  <!-- CB B -->
+  <div class="opt">
+    <h3>CB B · A strip along the bottom, and Perks with tabs on top</h3>
+    <div class="stage">
+      <div class="scene"><span class="lab">The question, after AGREE</span>
+        <div class="gw"><div class="g bright">
+          <div class="mcchat" style="left:4px;top:192px;width:210px"><span><span class="go">Welcome to BSP, Kestrel_88!</span> You're player #1,204.</span></div>
+          <div class="pn q" style="left:0;top:214px;width:480px;height:56px;flex-direction:row;align-items:center;gap:10px;padding:8px 14px;box-shadow:0 -1px 0 #19D3B0">
+            <div class="col" style="width:150px;gap:2px"><div class="t">Invited by a player?</div><div class="m s6">Their code gives you both a reward after 1 h 30 m of play.</div></div>
+            <div class="code6"><i>K</i><i>7</i><i class="cur">Q</i><i></i><i></i><i></i></div>
+            <span class="k q big">Enter</span><span class="k gh big">No code</span>
+            <span class="hint sp" style="width:80px;white-space:normal">Later: PERKS ★ in your inventory, until 1 h 30 m</span>
+          </div>
+        </div></div>
+      </div>
+      <div class="scene"><span class="lab">Server Perks, on REFERRALS</span>
+        <div class="gw"><div class="g">
+          <div class="pn q" style="left:40px;top:20px;width:400px;height:230px;gap:6px">
+            <div class="row"><span class="t">★ Server Perks</span><div class="tabs sp"><span class="tab on">Referrals</span><span class="tab">Rewards</span><span class="tab">Settings</span></div></div>
+            <div class="row" style="gap:10px;align-items:stretch;flex:1;min-height:0">
+              <div class="col" style="width:150px;gap:5px">
+                <div class="well col" style="padding:6px;gap:4px;align-items:center">
+                  <span class="lbl">Your code</span>
+                  <span style="font:600 18px var(--mono);letter-spacing:3px;color:#19D3B0">R4TN8W</span>
+                  <span class="k ql">Copy</span>
+                </div>
+                <div class="col s6 m" style="gap:2px">
+                  <span>Share it with a friend who has never played BSP.</span>
+                  <span>They type it after the rules, or in their own PERKS until they've played 1 h 30 m.</span>
+                  <span>You both get a reward once they have. AFK time doesn't count.</span>
+                </div>
+              </div>
+              <div class="col grow" style="gap:3px">
+                <div class="row"><span class="lbl">Your friends</span><span class="sp m s6">4 used · 2 playing · 2 paid</span></div>
+                <div class="well col" style="padding:4px;gap:5px">
+                  <div class="col" style="gap:2px"><div class="row"><span class="b">Pixl</span><span class="sp m s6">65 / 90 min</span></div><div class="bar"><b style="width:72%"></b></div></div>
+                  <div class="col" style="gap:2px"><div class="row"><span class="b">TallyHo</span><span class="sp m s6">16 / 90 min</span></div><div class="bar"><b style="width:18%"></b></div></div>
+                  <div class="col" style="gap:2px"><div class="row"><span class="b">Juniper_K</span><span class="sp chip gd">Paid</span></div><div class="bar gd"><b style="width:100%"></b></div></div>
+                  <div class="col" style="gap:2px"><div class="row"><span class="b">Vexa</span><span class="sp chip gd">Paid · reward waiting</span></div><div class="bar gd"><b style="width:100%"></b></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div></div>
+      </div>
+    </div>
+    <p class="cap"><b>B:</b> The question is a strip along the bottom of the screen, so the world stays in view and the welcome line in chat is readable. The player stays held, as under the rules, until they press ENTER or NO CODE.
+    <br><b>Perks</b> is a centred window with REFERRALS, REWARDS and SETTINGS as tabs along the top.
+    <br>REFERRALS puts your code on the left in large letters, with three plain lines on how it works. Your friends are on the right, each with their own bar.</p>
+  </div>
+
+  <!-- CB C -->
+  <div class="opt">
+    <h3>CB C · A second step of the rules popup, and Perks beside the inventory</h3>
+    <div class="stage">
+      <div class="scene"><span class="lab">The question, after AGREE</span>
+        <div class="gw"><div class="g">
+          <div class="pn q" style="left:110px;top:30px;width:260px;height:210px;gap:6px">
+            <div class="row"><span class="t">Welcome to BSP</span><span class="sp m s6">Step 2 of 2</span></div>
+            <div class="row" style="gap:3px"><div class="bar grow"><b style="width:100%"></b></div><div class="bar grow"><b style="width:100%"></b></div></div>
+            <div class="row ok s6">✓ Rules agreed</div>
+            <div class="b" style="font-size:8px">Did a player invite you?</div>
+            <div class="m" style="font-size:6.3px">If a friend gave you their code, type it here. When you've played 1 h 30 m on BSP you both get a reward. The rewards right now:</div>
+            <div class="row well" style="padding:4px;gap:6px"><div class="slots" style="grid-template-columns:repeat(4,16px)"><i data-c style="--c:#5aa0e0" data-n="16"></i><i data-c style="--c:#c9a227" data-n="8"></i><i data-c style="--c:#9b6b3c"></i><i data-c style="--c:#8FE04A" data-n="32"></i></div><span class="s6 m">+ 500 Shatter Pieces<br>+ the Starter Kit</span></div>
+            <div class="row" style="gap:5px"><span class="lbl">Code</span><div class="inp f mono" style="width:70px;font-size:8px;letter-spacing:2px">K7QM_</div><span class="r s6">No player has that code: 4 tries left</span></div>
+            <div class="row" style="margin-top:auto"><span class="k gh big">No code</span><span class="sp"></span><span class="k q big">Enter</span></div>
+          </div>
+        </div></div>
+      </div>
+      <div class="scene"><span class="lab">Server Perks, beside the inventory</span>
+        <div class="gw"><div class="g">
+          <span class="ck" style="left:2px;top:2px;width:40px">TEAM</span><span class="ck" style="left:44px;top:2px;width:40px">KITS</span><span class="ck" style="left:86px;top:2px;width:40px">HOLO</span><span class="ck" style="left:128px;top:2px;width:62px"><span><span class="hrt">♥</span>SUPPORT BSP</span></span><span class="ck hot" style="left:192px;top:2px;width:44px"><span><span class="st">★</span>PERKS</span></span>
+          <div class="pn q" style="left:60px;top:52px;width:150px;height:166px;gap:5px">
+            <div class="row"><span class="t">★ Perks</span><span class="sp m">✕</span></div>
+            <div class="tabs"><span class="tab on" style="padding:0 4px">Referrals</span><span class="tab" style="padding:0 4px">Rewards</span><span class="tab" style="padding:0 4px">⚙</span></div>
+            <div class="well col" style="padding:4px;align-items:center;gap:2px"><span class="lbl">Your code</span><span style="font:600 13px var(--mono);letter-spacing:2px;color:#19D3B0">R4TN8W</span><span class="k ql sm">Copy</span></div>
+            <div class="row s6"><span class="m">Friends</span><span class="sp">4 used · <span class="q">2 playing</span> · <span class="gd">2 paid</span></span></div>
+            <div class="col" style="gap:3px">
+              <div class="row s6"><span style="width:40px">Pixl</span><div class="bar grow"><b style="width:72%"></b></div><span class="m" style="width:22px;text-align:right">65m</span></div>
+              <div class="row s6"><span style="width:40px">TallyHo</span><div class="bar grow"><b style="width:18%"></b></div><span class="m" style="width:22px;text-align:right">16m</span></div>
+              <div class="row s6"><span style="width:40px">Juniper_K</span><span class="chip gd">Paid</span></div>
+              <div class="row s6"><span style="width:40px">Vexa</span><span class="chip gd">Paid</span></div>
+            </div>
+            <div class="hint" style="margin-top:auto">Of 90 minutes, not counting AFK</div>
+          </div>
+          <div class="inv" style="left:216px;top:52px"><span class="pm"></span><span class="tx">Crafting</span>
+            <span class="vs" style="left:8px;top:84px"></span><span class="vs" style="left:26px;top:84px"></span><span class="vs" style="left:44px;top:84px"></span><span class="vs" style="left:62px;top:84px"></span><span class="vs" style="left:80px;top:84px"></span><span class="vs" style="left:98px;top:84px"></span><span class="vs" style="left:116px;top:84px"></span><span class="vs" style="left:134px;top:84px"></span><span class="vs" style="left:152px;top:84px"></span>
+            <span class="vs" style="left:8px;top:102px"></span><span class="vs" style="left:26px;top:102px"></span><span class="vs" style="left:44px;top:102px"></span><span class="vs" style="left:62px;top:102px"></span><span class="vs" style="left:80px;top:102px"></span><span class="vs" style="left:98px;top:102px"></span><span class="vs" style="left:116px;top:102px"></span><span class="vs" style="left:134px;top:102px"></span><span class="vs" style="left:152px;top:102px"></span>
+            <span class="vs" style="left:8px;top:120px"></span><span class="vs" style="left:26px;top:120px"></span><span class="vs" style="left:44px;top:120px"></span><span class="vs" style="left:62px;top:120px"></span><span class="vs" style="left:80px;top:120px"></span><span class="vs" style="left:98px;top:120px"></span><span class="vs" style="left:116px;top:120px"></span><span class="vs" style="left:134px;top:120px"></span><span class="vs" style="left:152px;top:120px"></span>
+            <span class="vs" style="left:8px;top:142px"></span><span class="vs" style="left:26px;top:142px"></span><span class="vs" style="left:44px;top:142px"></span><span class="vs" style="left:62px;top:142px"></span><span class="vs" style="left:80px;top:142px"></span><span class="vs" style="left:98px;top:142px"></span><span class="vs" style="left:116px;top:142px"></span><span class="vs" style="left:134px;top:142px"></span><span class="vs" style="left:152px;top:142px"></span>
+          </div>
+        </div></div>
+      </div>
+    </div>
+    <p class="cap"><b>C:</b> The question is the rules popup's second step, in the same frame, with a two-step bar and "✓ Rules agreed". It also shows today's rewards (the new player's side), so the code is worth looking for. A wrong code says so under the box.
+    <br><b>Perks</b> opens as a panel beside the inventory, where the recipe book would be, so you can keep using the inventory. It's narrow: the tabs are short and SETTINGS is a gear.</p>
+  </div>
+</section>
+
+<!-- ======================================================= CC ======================================================= -->
+<section class="set">
+  <h2>Set CC · When a referral pays: the popup, and the PERKS key while a reward waits</h2>
+  <p class="cap">Sample reward for the player who shared the code:
+  <br>· four stacks of items;
+  <br>· 500 Shatter Pieces (paid to the bank at once);
+  <br>· 50 rank points;
+  <br>· the Starter Kit (BSP-Core's own WAITING card delivers it).
+  <br>The player's inventory has room for only two of the stacks.</p>
+
+  <!-- CC A -->
+  <div class="opt">
+    <h3>CC A · A gold popup with slots, then a gold PERKS key</h3>
+    <div class="stage">
+      <div class="scene"><span class="lab">The popup when it pays</span>
+        <div class="gw"><div class="g">
+          <div class="pn gd" style="left:120px;top:40px;width:240px;height:190px;gap:6px">
+            <div class="t gd">★ Referral reward</div>
+            <div class="s8">Pixl has played 1 h 30 m on BSP with your code.</div>
+            <div class="row well" style="padding:5px;gap:8px">
+              <div class="slots" style="grid-template-columns:repeat(4,16px)"><i data-c style="--c:#5aa0e0" data-n="16" class="hot"></i><i data-c style="--c:#c9a227" data-n="8"></i><i data-c style="--c:#9b6b3c" data-n="1"></i><i data-c style="--c:#8FE04A" data-n="32"></i></div>
+              <span class="hint">Click a stack to take it</span>
+            </div>
+            <div class="col s6" style="gap:2px">
+              <span><span class="ok">✓</span> 500 Shatter Pieces paid to your bank</span>
+              <span><span class="ok">✓</span> 50 rank points</span>
+              <span><span class="ok">✓</span> The Starter Kit: in your KITS, waiting</span>
+            </div>
+            <div class="gd s6">Only 2 stacks fit. The rest waits in PERKS › REWARDS for 30 days.</div>
+            <div class="row" style="margin-top:auto"><span class="k gh big">Later</span><span class="sp"></span><span class="k gf big">Take all</span></div>
+          </div>
+        </div></div>
+      </div>
+      <div class="scene"><span class="lab">The inventory while a reward waits</span>
+        <div class="gw"><div class="g">
+          <span class="ck" style="left:2px;top:2px;width:40px">TEAM</span><span class="ck" style="left:44px;top:2px;width:40px">KITS</span><span class="ck" style="left:86px;top:2px;width:40px">HOLO</span><span class="ck" style="left:128px;top:2px;width:62px"><span><span class="hrt">♥</span>SUPPORT BSP</span></span><span class="ck gold" style="left:192px;top:2px;width:52px"><span><span class="st">★</span>PERKS<span class="n">2</span></span></span>
+          <span class="tip" style="left:196px;top:19px">A referral reward is waiting: 2 stacks, 29 days left</span>
+          <div class="inv" style="left:152px;top:52px"><span class="pm"></span><span class="tx">Crafting</span><span class="vs" style="left:8px;top:84px"></span><span class="vs" style="left:26px;top:84px"></span><span class="vs" style="left:44px;top:84px"></span><span class="vs" style="left:62px;top:84px"></span><span class="vs" style="left:80px;top:84px"></span><span class="vs" style="left:98px;top:84px"></span><span class="vs" style="left:116px;top:84px"></span><span class="vs" style="left:134px;top:84px"></span><span class="vs" style="left:152px;top:84px"></span><span class="vs" style="left:8px;top:102px"></span><span class="vs" style="left:26px;top:102px"></span><span class="vs" style="left:44px;top:102px"></span><span class="vs" style="left:62px;top:102px"></span><span class="vs" style="left:80px;top:102px"></span><span class="vs" style="left:98px;top:102px"></span><span class="vs" style="left:116px;top:102px"></span><span class="vs" style="left:134px;top:102px"></span><span class="vs" style="left:152px;top:102px"></span><span class="vs" style="left:8px;top:120px"></span><span class="vs" style="left:26px;top:120px"></span><span class="vs" style="left:44px;top:120px"></span><span class="vs" style="left:62px;top:120px"></span><span class="vs" style="left:80px;top:120px"></span><span class="vs" style="left:98px;top:120px"></span><span class="vs" style="left:116px;top:120px"></span><span class="vs" style="left:134px;top:120px"></span><span class="vs" style="left:152px;top:120px"></span><span class="vs" style="left:8px;top:142px"></span><span class="vs" style="left:26px;top:142px"></span><span class="vs" style="left:44px;top:142px"></span><span class="vs" style="left:62px;top:142px"></span><span class="vs" style="left:80px;top:142px"></span><span class="vs" style="left:98px;top:142px"></span><span class="vs" style="left:116px;top:142px"></span><span class="vs" style="left:134px;top:142px"></span><span class="vs" style="left:152px;top:142px"></span></div>
+        </div></div>
+      </div>
+    </div>
+    <p class="cap"><b>A:</b> A gold popup in the middle of the screen says whose play paid it.
+    <br>· The item stacks are in slots: click one to take it, or TAKE ALL.
+    <br>· Shatter Pieces, rank points and the kit are listed as already done.
+    <br>· When the inventory is full, a gold line says how many stacks wait and for how long.
+    <br>LATER, or Esc, closes it with nothing lost. While anything waits, PERKS turns gold with a count, and its hover line gives the days left.</p>
+  </div>
+
+  <!-- CC B -->
+  <div class="opt">
+    <h3>CC B · A chest-like window over the inventory</h3>
+    <div class="stage">
+      <div class="scene"><span class="lab">The popup when it pays</span>
+        <div class="gw"><div class="g">
+          <div class="pn gd" style="left:152px;top:8px;width:176px;height:62px;gap:4px">
+            <div class="row"><span class="t gd sm">★ Reward · Pixl</span><span class="sp gd s55">29 days</span></div>
+            <div class="slots" style="grid-template-columns:repeat(9,16px)"><i data-c style="--c:#5aa0e0" data-n="16"></i><i data-c style="--c:#c9a227" data-n="8"></i><i data-c style="--c:#9b6b3c" data-n="1"></i><i data-c style="--c:#8FE04A" data-n="32"></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="row s55 m"><span>Paid: 500 pieces · 50 points · Starter Kit in KITS</span><span class="sp k gf sm">Take all</span></div>
+          </div>
+          <div class="inv" style="left:152px;top:74px"><span class="pm"></span><span class="tx">Crafting</span>
+            <span class="vs" style="left:8px;top:142px;--c:#5aa0e0" data-c></span><span class="vs" style="left:26px;top:142px;--c:#c9a227" data-c></span><span class="vs" style="left:44px;top:142px;--c:#6b6b6b" data-c></span><span class="vs" style="left:62px;top:142px;--c:#6b6b6b" data-c></span><span class="vs" style="left:80px;top:142px;--c:#6b6b6b" data-c></span><span class="vs" style="left:98px;top:142px;--c:#6b6b6b" data-c></span><span class="vs" style="left:116px;top:142px;--c:#6b6b6b" data-c></span><span class="vs" style="left:134px;top:142px;--c:#6b6b6b" data-c></span><span class="vs" style="left:152px;top:142px;--c:#6b6b6b" data-c></span>
+          </div>
+        </div></div>
+      </div>
+      <div class="scene"><span class="lab">The inventory while a reward waits</span>
+        <div class="gw"><div class="g">
+          <span class="ck" style="left:2px;top:2px;width:40px">TEAM</span><span class="ck" style="left:44px;top:2px;width:40px">KITS</span><span class="ck" style="left:86px;top:2px;width:40px">HOLO</span><span class="ck" style="left:128px;top:2px;width:62px"><span><span class="hrt">♥</span>SUPPORT BSP</span></span><span class="ck gold" style="left:192px;top:2px;width:62px"><span><span class="st">★</span>PERKS · REWARD</span></span>
+          <div class="inv" style="left:152px;top:52px"><span class="pm"></span><span class="tx">Crafting</span><span class="vs" style="left:8px;top:84px"></span><span class="vs" style="left:26px;top:84px"></span><span class="vs" style="left:44px;top:84px"></span><span class="vs" style="left:62px;top:84px"></span><span class="vs" style="left:80px;top:84px"></span><span class="vs" style="left:98px;top:84px"></span><span class="vs" style="left:116px;top:84px"></span><span class="vs" style="left:134px;top:84px"></span><span class="vs" style="left:152px;top:84px"></span><span class="vs" style="left:8px;top:102px"></span><span class="vs" style="left:26px;top:102px"></span><span class="vs" style="left:44px;top:102px"></span><span class="vs" style="left:62px;top:102px"></span><span class="vs" style="left:80px;top:102px"></span><span class="vs" style="left:98px;top:102px"></span><span class="vs" style="left:116px;top:102px"></span><span class="vs" style="left:134px;top:102px"></span><span class="vs" style="left:152px;top:102px"></span><span class="vs" style="left:8px;top:120px"></span><span class="vs" style="left:26px;top:120px"></span><span class="vs" style="left:44px;top:120px"></span><span class="vs" style="left:62px;top:120px"></span><span class="vs" style="left:80px;top:120px"></span><span class="vs" style="left:98px;top:120px"></span><span class="vs" style="left:116px;top:120px"></span><span class="vs" style="left:134px;top:120px"></span><span class="vs" style="left:152px;top:120px"></span><span class="vs" style="left:8px;top:142px"></span><span class="vs" style="left:26px;top:142px"></span><span class="vs" style="left:44px;top:142px"></span><span class="vs" style="left:62px;top:142px"></span><span class="vs" style="left:80px;top:142px"></span><span class="vs" style="left:98px;top:142px"></span><span class="vs" style="left:116px;top:142px"></span><span class="vs" style="left:134px;top:142px"></span><span class="vs" style="left:152px;top:142px"></span></div>
+        </div></div>
+      </div>
+    </div>
+    <p class="cap"><b>B:</b> The reward opens like a chest: its stacks sit in a row of slots above your own inventory.
+    <br>· You take them the Minecraft way: click, shift-click, or drag into a slot you choose. TAKE ALL fills what fits.
+    <br>· The paid parts are one line at the bottom.
+    <br>While anything waits, the key reads "★ PERKS · REWARD" in gold, a little wider, instead of showing a count.</p>
+  </div>
+
+  <!-- CC C -->
+  <div class="opt">
+    <h3>CC C · A note in the corner, and everything in PERKS › REWARDS</h3>
+    <div class="stage">
+      <div class="scene"><span class="lab">When it pays: a note, no window</span>
+        <div class="gw"><div class="g bright">
+          <div class="toast" style="left:300px;top:8px;width:172px">
+            <span style="font-size:13px" class="gd">★</span>
+            <div class="col grow" style="gap:1px"><span class="b gd">Referral reward ready</span><span class="s6 m">Pixl played 1 h 30 m with your code. 500 pieces paid; 4 stacks wait.</span><span class="s55 q">Open your inventory › ★ PERKS</span></div>
+          </div>
+          <div class="mcchat" style="left:4px;top:226px;width:230px"><span><span class="go">★ Referral:</span> Pixl played 1 h 30 m with your code. Your reward is in <span class="aq">[PERKS]</span>.</span></div>
+        </div></div>
+      </div>
+      <div class="scene"><span class="lab">Server Perks, on REWARDS</span>
+        <div class="gw"><div class="g">
+          <div class="pn q" style="left:20px;top:14px;width:440px;height:242px;padding:0;gap:0;flex-direction:row">
+            <div class="side" style="width:96px;padding:8px 0;box-shadow:inset -1px 0 0 #2A2F3A">
+              <div class="t sm" style="padding:0 8px 6px">★ Server Perks</div>
+              <div class="ln">Referrals</div><div class="ln sel">Rewards <span class="sp chip gd">2</span></div><div class="ln">Settings</div>
+            </div>
+            <div class="col grow" style="padding:8px 10px;gap:6px">
+              <div class="row"><span class="t">Rewards</span><span class="sp k gf">Take everything that fits</span></div>
+              <div class="well col" style="padding:5px;gap:4px">
+                <div class="row"><span class="b">From Pixl's 1 h 30 m</span><span class="m s6">paid 16 Dec</span><span class="sp gd s6">29 days left</span></div>
+                <div class="row" style="gap:8px"><div class="slots" style="grid-template-columns:repeat(4,16px)"><i data-c style="--c:#5aa0e0" data-n="16"></i><i data-c style="--c:#c9a227" data-n="8"></i><i data-c style="--c:#9b6b3c"></i><i data-c style="--c:#8FE04A" data-n="32"></i></div><span class="s6 m">✓ 500 pieces · ✓ 50 points · ✓ Starter Kit (KITS)</span><span class="sp k ql">Take</span></div>
+              </div>
+              <div class="well col" style="padding:5px;gap:4px">
+                <div class="row"><span class="b">From Vexa's 1 h 30 m</span><span class="m s6">paid 9 Dec</span><span class="sp gd s6">22 days left</span></div>
+                <div class="row" style="gap:8px"><div class="slots" style="grid-template-columns:repeat(4,16px)"><i data-c style="--c:#5aa0e0" data-n="16"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i></div><span class="s6 m">1 stack left</span><span class="sp k ql">Take</span></div>
+              </div>
+              <div class="hint">Items you don't take in 30 days are gone. Pieces, points and kits are never kept here: they're paid at once.</div>
+            </div>
+          </div>
+        </div></div>
+      </div>
+    </div>
+    <p class="cap"><b>C:</b> When the referral pays, nothing interrupts play.
+    <br>· A gold note slides in at the top right for a few seconds, and a chat line has a clickable [PERKS].
+    <br>· Everything is taken in PERKS › REWARDS: one card per referral, with its stacks, what was already paid, the days left, TAKE on each card, and "Take everything that fits" for all of them.
+    <br>The PERKS key is gold with a count, as in A. This is the gentlest option, but it's the furthest from the brief, which asked for a popup to both players.</p>
+  </div>
+</section>
+
+<!-- ======================================================= CD ======================================================= -->
+<section class="set">
+  <h2>Set CD · The REFERRALS tab in /su</h2>
+  <p class="cap">The staff screen, in its almost-full-screen size and violet admin look, with its side list of tabs. An Admin is setting the rewards. They put items in by clicking them in their own inventory, shown below the slots as chests do; each stack keeps its data. Moderators see the same tab without the keys that change anything.</p>
+
+  <!-- CD A -->
+  <div class="opt">
+    <h3>CD A · Settings and both rewards on the left, the referrals on the right</h3>
+    <div class="stage">
+      <div class="scene"><span class="lab">/su › REFERRALS</span>
+        <div class="gw"><div class="g">
+          <div class="pn v" style="left:6px;top:6px;width:468px;height:258px;padding:0;gap:0;flex-direction:row">
+            <div class="side" style="width:70px;padding:6px 0;box-shadow:inset -1px 0 0 #2A2F3A;font-size:6px">
+              <div class="t v sm" style="padding:0 6px 4px">Staff</div>
+              <div class="ln">Rules</div><div class="ln">Staff</div><div class="ln">Log</div><div class="ln">AFK</div><div class="ln">Servers</div><div class="ln">Rooms</div><div class="ln">Tutorial</div><div class="ln">Lag</div><div class="ln selv">Referrals</div>
+            </div>
+            <div class="row grow" style="padding:6px 8px;gap:8px;align-items:stretch">
+              <div class="col" style="width:186px;gap:5px">
+                <div class="row"><span class="t v">Referrals</span><span class="sw on sp"></span><span class="s6 vv">On</span></div>
+                <div class="row s6"><span class="lbl">Hours to play</span><div class="inp fv" style="width:26px">1.5</div><span class="lbl" style="margin-left:6px">Cap a week</span><div class="inp" style="width:24px"><span class="i">none</span></div></div>
+                <div class="lbl">For the player who shared the code</div>
+                <div class="well col" style="padding:4px;gap:3px">
+                  <div class="slots" style="grid-template-columns:repeat(9,16px)"><i data-c style="--c:#5aa0e0" data-n="16"></i><i data-c style="--c:#c9a227" data-n="8"></i><i data-c style="--c:#9b6b3c"></i><i data-c style="--c:#8FE04A" data-n="32"></i><i class="hv"></i><i></i><i></i><i></i><i></i></div>
+                  <div class="row s55"><span class="m">Pieces</span><div class="inp" style="width:26px;height:10px">500</div><span class="m">Points</span><div class="inp" style="width:20px;height:10px">50</div><span class="m">Kit</span><div class="inp" style="width:40px;height:10px">Starter ▾</div></div>
+                </div>
+                <div class="lbl">For the new player</div>
+                <div class="well col" style="padding:4px;gap:3px">
+                  <div class="slots" style="grid-template-columns:repeat(9,16px)"><i data-c style="--c:#c9a227" data-n="4"></i><i data-c style="--c:#e07a5a" data-n="16"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                  <div class="row s55"><span class="m">Pieces</span><div class="inp" style="width:26px;height:10px">250</div><span class="m">Points</span><div class="inp" style="width:20px;height:10px">0</div><span class="m">Kit</span><div class="inp" style="width:40px;height:10px"><span class="i">none ▾</span></div></div>
+                </div>
+                <div class="lbl">Your inventory: click a stack to add it</div>
+                <div class="slots" style="grid-template-columns:repeat(9,16px)"><i data-c style="--c:#5aa0e0" data-n="64"></i><i data-c style="--c:#c9a227" data-n="64"></i><i data-c style="--c:#9b6b3c"></i><i data-c style="--c:#8FE04A" data-n="64"></i><i data-c style="--c:#e07a5a" data-n="40"></i><i data-c style="--c:#7a7a7a"></i><i></i><i></i><i></i></div>
+                <div class="row" style="margin-top:auto"><span class="hint">A reward's stack: click to take it out</span><span class="sp k v">Save</span></div>
+              </div>
+              <div class="col grow" style="gap:4px">
+                <div class="row"><span class="lbl">Referrals</span><div class="row sp" style="gap:2px"><span class="chip">All 31</span><span class="chip q">Playing 6</span><span class="chip gd">Paid 22</span><span class="chip r">Cancelled 3</span></div></div>
+                <div class="inp" style="height:11px"><span class="i">Find a player or code…</span></div>
+                <div class="well col" style="gap:0;padding:1px;font-size:5.8px">
+                  <div class="ln i" style="font-size:5px"><span style="width:44px">NEW PLAYER</span><span style="width:44px">SHARED BY</span><span style="width:46px">CODE</span><span class="grow">STATE</span></div>
+                  <div class="ln selv"><span style="width:44px" class="b">Pixl</span><span style="width:44px">Ana_Mod</span><span style="width:46px" class="mono">R4TN8W</span><div class="bar grow"><b style="width:72%"></b></div><span class="m">65/90</span></div>
+                  <div class="ln"><span style="width:44px" class="b">TallyHo</span><span style="width:44px">Ana_Mod</span><span style="width:46px" class="mono">R4TN8W</span><div class="bar grow"><b style="width:18%"></b></div><span class="m">16/90</span></div>
+                  <div class="ln"><span style="width:44px" class="b">Juniper_K</span><span style="width:44px">Ana_Mod</span><span style="width:46px" class="mono">R4TN8W</span><span class="chip gd">Paid 14 Dec</span><span class="sp chip ok">Both taken</span></div>
+                  <div class="ln"><span style="width:44px" class="b">Kestrel_88</span><span style="width:44px">Glimmer</span><span style="width:46px" class="mono">X2HPKD</span><span class="chip gd">Paid 12 Dec</span><span class="sp chip">1 waiting</span></div>
+                  <div class="ln"><span style="width:44px" class="b">Dupe_W</span><span style="width:44px">Dupe_X</span><span style="width:46px" class="mono">ZZ8QRA</span><span class="chip r">Cancelled</span></div>
+                </div>
+                <div class="m s6">Pixl · 65 of 90 min · used R4TN8W on 15 Dec</div>
+                <div class="row" style="gap:3px"><span class="k rl">Cancel</span><span class="sp k vl">New code for Ana_Mod</span></div>
+              </div>
+            </div>
+          </div>
+          
+        </div></div>
+      </div>
+    </div>
+    <p class="cap"><b>A:</b> One page with everything.
+    <br>· <b>Left:</b> the switch, the hours, the weekly cap, and the two rewards, each a row of nine slots plus pieces, points and a kit picker. Your own hotbar sits underneath to click items from. SAVE is at the bottom.
+    <br>· <b>Right:</b> every referral, with filter chips (playing, paid, cancelled) and a search. Each row has a bar while the player is playing toward their hours, or the paid day and whether both rewards were taken.
+    <br>· A chosen row gets CANCEL (two presses) and NEW CODE for whoever shared the code.
+    <br>It's dense, but nothing is hidden.</p>
+  </div>
+
+  <!-- CD B -->
+  <div class="opt">
+    <h3>CD B · Three pages inside the tab: SETTINGS, REWARDS, LIST</h3>
+    <div class="stage">
+      <div class="scene"><span class="lab">/su › REFERRALS › REWARDS</span>
+        <div class="gw"><div class="g">
+          <div class="pn v" style="left:6px;top:6px;width:468px;height:258px;padding:0;gap:0;flex-direction:row">
+            <div class="side" style="width:70px;padding:6px 0;box-shadow:inset -1px 0 0 #2A2F3A;font-size:6px">
+              <div class="t v sm" style="padding:0 6px 4px">Staff</div>
+              <div class="ln">Rules</div><div class="ln">Staff</div><div class="ln">Log</div><div class="ln">AFK</div><div class="ln">Servers</div><div class="ln">Rooms</div><div class="ln">Tutorial</div><div class="ln">Lag</div><div class="ln selv">Referrals</div>
+            </div>
+            <div class="col grow" style="padding:6px 8px;gap:6px">
+              <div class="row"><span class="t v">Referrals</span><div class="tabs" style="margin-left:10px"><span class="tab">Settings</span><span class="tab onv">Rewards</span><span class="tab">List · 6 playing</span></div><span class="sp s6 m">On · 1.5 h · no cap</span></div>
+              <div class="row" style="gap:8px;align-items:stretch">
+                <div class="well col grow" style="padding:6px;gap:5px">
+                  <div class="row"><span class="t v sm">Who shared the code</span><span class="sp hint">paid when their friend reaches the hours</span></div>
+                  <div class="slots" style="grid-template-columns:repeat(9,16px)"><i data-c style="--c:#5aa0e0" data-n="16"></i><i data-c style="--c:#c9a227" data-n="8"></i><i data-c style="--c:#9b6b3c"></i><i data-c style="--c:#8FE04A" data-n="32"></i><i class="hv"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                  <div class="row s6"><span class="lbl">Shatter Pieces</span><div class="inp" style="width:34px">500</div></div>
+                  <div class="row s6"><span class="lbl">RankUp points</span><div class="inp" style="width:34px">50</div></div>
+                  <div class="row s6"><span class="lbl">BSP-Core kit</span><div class="inp" style="width:60px">Starter Kit ▾</div></div>
+                </div>
+                <div class="well col grow" style="padding:6px;gap:5px">
+                  <div class="row"><span class="t v sm">The new player</span></div>
+                  <div class="slots" style="grid-template-columns:repeat(9,16px)"><i data-c style="--c:#c9a227" data-n="4"></i><i data-c style="--c:#e07a5a" data-n="16"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                  <div class="row s6"><span class="lbl">Shatter Pieces</span><div class="inp" style="width:34px">250</div></div>
+                  <div class="row s6"><span class="lbl">RankUp points</span><div class="inp" style="width:34px">0</div></div>
+                  <div class="row s6"><span class="lbl">BSP-Core kit</span><div class="inp" style="width:60px"><span class="i">none ▾</span></div></div>
+                </div>
+              </div>
+              <div class="row"><span class="lbl">Your inventory: click a stack to add it to the reward last clicked</span></div>
+              <div class="slots" style="grid-template-columns:repeat(9,16px)"><i data-c style="--c:#5aa0e0" data-n="64"></i><i data-c style="--c:#c9a227" data-n="64"></i><i data-c style="--c:#9b6b3c"></i><i data-c style="--c:#8FE04A" data-n="64"></i><i data-c style="--c:#e07a5a" data-n="40"></i><i data-c style="--c:#7a7a7a"></i><i></i><i></i><i></i></div>
+              <div class="row" style="margin-top:auto"><span class="hint">Changes reach every server when saved; referrals already paid keep what they were paid</span><span class="sp k gh">Undo</span><span class="k v">Save</span></div>
+            </div>
+          </div>
+        </div></div>
+      </div>
+    </div>
+    <p class="cap"><b>B:</b> The tab has three pages of its own.
+    <br>· <b>SETTINGS:</b> the switch, the hours and the cap.
+    <br>· <b>REWARDS</b> (drawn): the two rewards side by side, each with two rows of slots and its own lines for pieces, points and the kit. Your hotbar is underneath at full size.
+    <br>· <b>LIST:</b> the referrals at full width, as on A's right.
+    <br>A line in the header always shows the settings at a glance. Bigger slots and fewer things at once; switching pages is the cost.</p>
+  </div>
+
+  <!-- CD C -->
+  <div class="opt">
+    <h3>CD C · Two reward cards on top, the list below</h3>
+    <div class="stage">
+      <div class="scene"><span class="lab">/su › REFERRALS</span>
+        <div class="gw"><div class="g">
+          <div class="pn v" style="left:6px;top:6px;width:468px;height:258px;padding:0;gap:0;flex-direction:row">
+            <div class="side" style="width:70px;padding:6px 0;box-shadow:inset -1px 0 0 #2A2F3A;font-size:6px">
+              <div class="t v sm" style="padding:0 6px 4px">Staff</div>
+              <div class="ln">Rules</div><div class="ln">Staff</div><div class="ln">Log</div><div class="ln">AFK</div><div class="ln">Servers</div><div class="ln">Rooms</div><div class="ln">Tutorial</div><div class="ln">Lag</div><div class="ln selv">Referrals</div>
+            </div>
+            <div class="col grow" style="padding:6px 8px;gap:5px">
+              <div class="row" style="gap:6px"><span class="t v">Referrals</span><span class="sw on"></span><span class="s6 vv">On</span><span class="lbl" style="margin-left:8px">Hours</span><div class="inp" style="width:22px">1.5</div><span class="lbl">Cap a week</span><div class="inp" style="width:22px"><span class="i">—</span></div><span class="sp k v">Save</span></div>
+              <div class="row" style="gap:6px;align-items:stretch">
+                <div class="pn" style="flex:1;padding:5px;gap:3px;box-shadow:0 0 0 1px #3a3050">
+                  <div class="row"><span class="t v sm">Who shared the code</span><span class="sp k vl sm">Edit</span></div>
+                  <div class="row" style="gap:6px"><div class="slots" style="grid-template-columns:repeat(4,16px)"><i data-c style="--c:#5aa0e0" data-n="16"></i><i data-c style="--c:#c9a227" data-n="8"></i><i data-c style="--c:#9b6b3c"></i><i data-c style="--c:#8FE04A" data-n="32"></i></div><div class="col s55 m" style="gap:1px"><span>500 Shatter Pieces</span><span>50 RankUp points</span><span>Starter Kit</span></div></div>
+                </div>
+                <div class="pn" style="flex:1;padding:5px;gap:3px;box-shadow:0 0 0 1px #3a3050">
+                  <div class="row"><span class="t v sm">The new player</span><span class="sp k vl sm">Edit</span></div>
+                  <div class="row" style="gap:6px"><div class="slots" style="grid-template-columns:repeat(4,16px)"><i data-c style="--c:#c9a227" data-n="4"></i><i data-c style="--c:#e07a5a" data-n="16"></i><i></i><i></i></div><div class="col s55 m" style="gap:1px"><span>250 Shatter Pieces</span><span class="i">no points</span><span class="i">no kit</span></div></div>
+                </div>
+              </div>
+              <div class="row"><span class="lbl">Referrals</span><span class="chip q" style="margin-left:4px">6 playing</span><span class="chip gd">22 paid</span><span class="chip">3 cancelled</span><div class="inp sp" style="width:90px;height:11px"><span class="i">Find…</span></div></div>
+              <div class="well col" style="gap:0;padding:1px;font-size:5.8px;flex:1">
+                <div class="ln selv"><span style="width:50px" class="b">Pixl</span><span class="m" style="width:70px">← Ana_Mod · R4TN8W</span><div class="bar grow"><b style="width:72%"></b></div><span class="m" style="width:40px;text-align:right">65 of 90</span><span class="k rl sm">Cancel</span></div>
+                <div class="ln"><span style="width:50px" class="b">TallyHo</span><span class="m" style="width:70px">← Ana_Mod · R4TN8W</span><div class="bar grow"><b style="width:18%"></b></div><span class="m" style="width:40px;text-align:right">16 of 90</span></div>
+                <div class="ln"><span style="width:50px" class="b">Juniper_K</span><span class="m" style="width:70px">← Ana_Mod · R4TN8W</span><span class="chip gd">Paid 14 Dec</span><span class="sp chip ok">both taken</span></div>
+                <div class="ln"><span style="width:50px" class="b">Kestrel_88</span><span class="m" style="width:70px">← Glimmer · X2HPKD</span><span class="chip gd">Paid 12 Dec</span><span class="sp chip">1 waiting · 26 days</span></div>
+              </div>
+              <div class="row"><span class="hint">A player's code: find them, then</span><span class="k vl sm">New code</span></div>
+            </div>
+          </div>
+        </div></div>
+      </div>
+    </div>
+    <p class="cap"><b>C:</b> The settings are a single header line.
+    <br>· The two rewards are compact cards side by side, each showing its stacks and its paid parts in words. EDIT opens the card bigger, with your inventory to click items from, as A's slots do.
+    <br>· The referral list takes the rest of the page, at full width. CANCEL sits on the chosen row, and a waiting reward shows its days left.
+    <br>This is the easiest to read at a glance, but changing a reward takes one more click.</p>
+  </div>
+</section>
+
+<section class="set">
+  <h2>What to answer</h2>
+  <p class="cap">One letter per set, for example "CB A, CC A, CD C". You can mix parts, for example "CB B's strip with CB A's Perks screen". I'll draw the refined page from your picks and confirm it before any code.</p>
+</section>
+</div>
+</body>
+</html>

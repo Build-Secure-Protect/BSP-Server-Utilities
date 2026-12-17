@@ -64,13 +64,13 @@ public class AdminScreen extends Screen {
     private long deleteSureUntil, askSureUntil;
     private String note = "";
     private long noteUntil;
-    private static final int RULES = 0, STAFF = 1, LOG = 2, AFK = 3, CHUNKS = 4, DROPS = 5, CLIENTS = 6, SERVERS = 7, ROOMS = 8, MOBS = 9, SUPPORT = 10, TUTORIAL = 11, LAG = 12;
+    private static final int RULES = 0, STAFF = 1, LOG = 2, AFK = 3, CHUNKS = 4, DROPS = 5, CLIENTS = 6, SERVERS = 7, ROOMS = 8, MOBS = 9, SUPPORT = 10, TUTORIAL = 11, LAG = 12, REFERRALS = 13;
     /** The tab list's groups (D755), each a heading key and its tabs in order. */
     private static final String[] GROUP_KEYS = {"admin.group.players", "admin.group.staff", "admin.group.world", "admin.group.network"};
-    private static final int[][] GROUPS = {{RULES, CLIENTS, AFK}, {STAFF, LOG}, {CHUNKS, MOBS, DROPS, LAG, ROOMS}, {SERVERS, SUPPORT, TUTORIAL}};
+    private static final int[][] GROUPS = {{RULES, CLIENTS, AFK, REFERRALS}, {STAFF, LOG}, {CHUNKS, MOBS, DROPS, LAG, ROOMS}, {SERVERS, SUPPORT, TUTORIAL}};
     /** Each tab's name and its page line, written out in full so the language check sees every key. */
-    private static final String[] TAB_KEYS = {"admin.tab.rules", "admin.tab.staff", "admin.tab.log", "admin.tab.afk", "admin.tab.chunks", "admin.tab.drops", "admin.tab.clients", "admin.tab.servers", "admin.tab.rooms", "admin.tab.mobs", "admin.tab.support", "admin.tab.tutorial", "admin.tab.lag"};
-    private static final String[] PAGE_KEYS = {"admin.page.rules", "admin.page.staff", "admin.page.log", "admin.page.afk", "admin.page.chunks", "admin.page.drops", "admin.page.clients", "admin.page.servers", "admin.page.rooms", "admin.page.mobs", "admin.page.support", "admin.page.tutorial", "admin.page.lag"};
+    private static final String[] TAB_KEYS = {"admin.tab.rules", "admin.tab.staff", "admin.tab.log", "admin.tab.afk", "admin.tab.chunks", "admin.tab.drops", "admin.tab.clients", "admin.tab.servers", "admin.tab.rooms", "admin.tab.mobs", "admin.tab.support", "admin.tab.tutorial", "admin.tab.lag", "admin.tab.referrals"};
+    private static final String[] PAGE_KEYS = {"admin.page.rules", "admin.page.staff", "admin.page.log", "admin.page.afk", "admin.page.chunks", "admin.page.drops", "admin.page.clients", "admin.page.servers", "admin.page.rooms", "admin.page.mobs", "admin.page.support", "admin.page.tutorial", "admin.page.lag", "admin.page.referrals"};
     private int tab = RULES;
     @Nullable
     private com.mrgregles.bsp_server_utilities.network.AdminCountsPacket counts;
@@ -89,6 +89,29 @@ public class AdminScreen extends Screen {
     private final SupportTab support = new SupportTab(this);
     private final TutorialTab tutorial = new TutorialTab(this);
     private final LagTab lag = new LagTab(this);
+    private final ReferralsTab referrals = new ReferralsTab(new ReferralsTab.Host() {
+        public Font font() {
+            return font;
+        }
+
+        public void addBox(net.minecraft.client.gui.components.EditBox box) {
+            add(box);
+        }
+
+        public int pageW() {
+            return AdminScreen.this.pageW();
+        }
+
+        public int pageH() {
+            return AdminScreen.this.pageH();
+        }
+
+        public void rebuild() {
+            if (tab == REFERRALS) {
+                AdminScreen.this.rebuild();
+            }
+        }
+    });
     /** The setup guide, while the panel shows it (D156). */
     @Nullable
     private SetupGuide guide;
@@ -341,6 +364,10 @@ public class AdminScreen extends Screen {
         support.accept(p);
     }
 
+    void acceptReferrals(com.mrgregles.bsp_server_utilities.network.AdminReferralsPacket p) {
+        referrals.accept(p);
+    }
+
     /** Whether the panel shows the setup guide (a tab drawn in it leaves the footer to the guide's keys). */
     boolean inGuide() {
         return guide != null;
@@ -380,6 +407,7 @@ public class AdminScreen extends Screen {
                 case DESPAWN -> next = DROPS;
                 case SERVERS -> next = SERVERS;
                 case TUTORIAL -> next = TUTORIAL;
+                case REFERRALS -> next = REFERRALS;
                 case CHECK -> {
                     next = CLIENTS;
                     clients.showRules();
@@ -432,6 +460,8 @@ public class AdminScreen extends Screen {
             tutorial.open();
         } else if (tab == LAG) {
             lag.open();
+        } else if (tab == REFERRALS) {
+            referrals.open();
         }
     }
 
@@ -507,6 +537,10 @@ public class AdminScreen extends Screen {
         }
         if (tab == SUPPORT) {
             support.addWidgets(left(), top());
+            return;
+        }
+        if (tab == REFERRALS) {
+            referrals.addWidgets(left(), top());
             return;
         }
         if (tab != RULES) {
@@ -612,6 +646,9 @@ public class AdminScreen extends Screen {
         }
         if (tab == SUPPORT) {
             support.tick();
+        }
+        if (tab == REFERRALS) {
+            referrals.tick();
         }
         if (tab == LAG) {
             lag.tick();
@@ -768,6 +805,7 @@ public class AdminScreen extends Screen {
             case DROPS -> com.mrgregles.bsp_server_utilities.setup.Feature.DESPAWN;
             case SERVERS -> com.mrgregles.bsp_server_utilities.setup.Feature.SERVERS;
             case TUTORIAL -> com.mrgregles.bsp_server_utilities.setup.Feature.TUTORIAL;
+            case REFERRALS -> com.mrgregles.bsp_server_utilities.setup.Feature.REFERRALS;
             case CLIENTS -> com.mrgregles.bsp_server_utilities.setup.Feature.CHECK;
             default -> null;
         };
@@ -825,8 +863,9 @@ public class AdminScreen extends Screen {
             }
             int footer = y + pageH() - 24;
             for (int i = hits.size() - 1; i >= before; i--) {
-                if (hits.get(i).y() >= footer) {
-                    hits.remove(i); // the tab's own footer keys are under the guide's
+                Ui.Hit h = hits.get(i);
+                if (h.y() >= footer || (h.y() > y && h.y() + h.h() > footer)) {
+                    hits.remove(i); // the tab's own footer keys, and any key reaching into the footer, are under the guide's
                 }
             }
         }
@@ -862,6 +901,11 @@ public class AdminScreen extends Screen {
         if (tab == SUPPORT) {
             support.render(g, x, y, mx, my, hits);
             super.render(g, mx, my, partial); // the link, sentence and chat link boxes
+            return;
+        }
+        if (tab == REFERRALS) {
+            super.render(g, mx, my, partial); // the hours, cap, pieces, points and search boxes, under the tab's lists and tooltips
+            referrals.render(g, x, y, mx, my, hits);
             return;
         }
         if (tab == TUTORIAL) {
@@ -1156,6 +1200,9 @@ public class AdminScreen extends Screen {
         }
         if (tab == SUPPORT) {
             return super.mouseScrolled(mx, my, delta); // the sentence box, not the hidden rules list (audit of 0.15.0)
+        }
+        if (tab == REFERRALS) {
+            return referrals.scroll(mx, my, left(), top(), delta);
         }
         int lx = left() + LIST_X, ly = top() + LIST_Y;
         if (mx >= lx && mx < lx + LIST_W && my >= ly && my < ly + listH()) {

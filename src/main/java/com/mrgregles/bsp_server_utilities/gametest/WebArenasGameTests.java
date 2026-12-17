@@ -468,6 +468,17 @@ public class WebArenasGameTests {
 
         // ------------------------------------------------------------------ the controls (SU-187)
 
+        @org.jetbrains.annotations.Nullable
+        private static LogEntry newest(MinecraftServer server, String kind) {
+            List<LogEntry> one = com.mrgregles.bsp_server_utilities.log.ActionLog.recent(server, 1, false, List.of(kind));
+            return one.isEmpty() ? null : one.get(0);
+        }
+
+        private static String newestUid(MinecraftServer server, String kind) {
+            LogEntry e = newest(server, kind);
+            return e == null ? "" : e.uid();
+        }
+
         private static long logged(MinecraftServer server, String kind, String text) {
             return com.mrgregles.bsp_server_utilities.log.ActionLog.recent(server, 200, false, List.of(kind)).stream()
                     .filter(e -> e.text().contains(text) && e.actor().contains("Ana_Mod (panel)")).count();
@@ -971,7 +982,9 @@ public class WebArenasGameTests {
                 h.assertTrue(logged(server, LogEntry.ARENA_EDIT, "deleted terrain profile ") >= 2, "each deletion logged");
 
                 // a loot tier's name, changed and put back
-                long before = logged(server, LogEntry.ARENA_EDIT, "changed loot tier " + tier.key() + ": "); // the log outlives a test run, and the tier's key is always the same
+                // the log outlives a test run and the tier's key is always the same, so the newest line is compared, not a count
+                // (a count within the newest 200 stops rising once the world's log holds 200 such lines)
+                String before = newestUid(server, LogEntry.ARENA_EDIT);
                 JsonObject lt = new JsonObject();
                 lt.addProperty("tier", tier.key());
                 lt.addProperty("edit", "name");
@@ -981,11 +994,13 @@ public class WebArenasGameTests {
                 a = act(server, "ADMIN", "arena_loot_tier", lt);
                 h.assertTrue(a.ok() && arenas().lootTiers().get(0).name().equals("Trial Tier") && a.data().getAsJsonObject().getAsJsonArray("lootTiers").get(0).getAsJsonObject().get("name").getAsString().equals("Trial Tier"),
                         "a loot tier renamed, the answer carrying the tiers: " + a.message());
-                h.assertTrue(logged(server, LogEntry.ARENA_EDIT, "changed loot tier " + tier.key() + ": ") == before + 1, "logged");
+                LogEntry renamed = newest(server, LogEntry.ARENA_EDIT);
+                h.assertTrue(renamed != null && !renamed.uid().equals(before) && renamed.text().contains("changed loot tier " + tier.key() + ": ") && renamed.actor().contains("Ana_Mod (panel)"),
+                        "logged: " + renamed);
                 lt.addProperty("edit", "name");
                 lt.addProperty("value", "Not_a_name!");
                 a = act(server, "ADMIN", "arena_loot_tier", lt);
-                h.assertTrue(!a.ok() && a.message().contains("A tier's name has") && arenas().lootTiers().get(0).name().equals("Trial Tier") && logged(server, LogEntry.ARENA_EDIT, "changed loot tier " + tier.key() + ": ") == before + 1,
+                h.assertTrue(!a.ok() && a.message().contains("A tier's name has") && arenas().lootTiers().get(0).name().equals("Trial Tier") && renamed.uid().equals(newestUid(server, LogEntry.ARENA_EDIT)),
                         "a name Region Guard refuses, not logged: " + a.message());
                 JsonObject nv = new JsonObject();
                 nv.addProperty("tier", tier.key());

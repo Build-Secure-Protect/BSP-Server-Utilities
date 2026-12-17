@@ -25,7 +25,7 @@ import java.util.UUID;
  * used when the server has it, else the one BSP-Core's full jar carries (not its -slim jar); the driver is loaded before
  * connecting, so it does not matter which mod reaches the database first. One connection, reopened when it fails; used only from the
  * storage's worker thread. Tables: {@code <prefix>notices}; {@code <prefix>rules} (one row), {@code <prefix>rule_items},
- * {@code <prefix>rules_agreed}; {@code <prefix>staff_settings} (one row), {@code <prefix>staff_groups}, {@code <prefix>staff_seen}; {@code <prefix>log}, {@code <prefix>log_switches}; {@code <prefix>afk_settings} (one row); {@code <prefix>chunk_settings} (one row); {@code <prefix>despawn_settings} (one row); {@code <prefix>mob_settings} (one row); {@code <prefix>check_rules} (one row), {@code <prefix>check_setup} (one row); {@code <prefix>setup_state} (one row); {@code <prefix>players}, {@code <prefix>players_settings} (one row); {@code <prefix>support_settings} (one row); {@code <prefix>server_images} (one row), {@code <prefix>server_image_bytes}; {@code <prefix>web_servers} (a row per server, the staff web panel's snapshots), {@code <prefix>web_chat} (public chat for the panel, 30 days); {@code <prefix>tutorials} (a row per tutorial copy: draft or published), {@code <prefix>tutorial_progress} (a row per player and tutorial).
+ * {@code <prefix>rules_agreed}; {@code <prefix>staff_settings} (one row), {@code <prefix>staff_groups}, {@code <prefix>staff_seen}; {@code <prefix>log}, {@code <prefix>log_switches}; {@code <prefix>afk_settings} (one row); {@code <prefix>chunk_settings} (one row); {@code <prefix>despawn_settings} (one row); {@code <prefix>mob_settings} (one row); {@code <prefix>check_rules} (one row), {@code <prefix>check_setup} (one row); {@code <prefix>setup_state} (one row); {@code <prefix>players}, {@code <prefix>players_settings} (one row); {@code <prefix>support_settings} (one row); {@code <prefix>server_images} (one row), {@code <prefix>server_image_bytes}; {@code <prefix>web_servers} (a row per server, the staff web panel's snapshots), {@code <prefix>web_chat} (public chat for the panel, 30 days); {@code <prefix>tutorials} (a row per tutorial copy: draft or published), {@code <prefix>tutorial_progress} (a row per player and tutorial); {@code <prefix>referral_settings} (one row), {@code <prefix>referral_codes}, {@code <prefix>referrals} (SU-236).
  */
 public final class JdbcBackend implements StorageBackend {
     /** The MySQL drivers looked for, in order: the usual one, then the copy inside BSP-Core's full jar. */
@@ -126,6 +126,28 @@ public final class JdbcBackend implements StorageBackend {
             st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "tutorial_progress (uuid CHAR(36) NOT NULL, tutorial CHAR(36) NOT NULL, state VARCHAR(9) NOT NULL, point INT NOT NULL,"
                     + " reached BOOLEAN NOT NULL, history TEXT NOT NULL, at_ms BIGINT NOT NULL, PRIMARY KEY (uuid, tutorial), KEY tutorial (tutorial)) DEFAULT CHARSET=utf8mb4"); // players' places (SU-138)
             st.executeUpdate(SEEN_TABLE.replace("<prefix>", prefix)); // where each player was last seen, for the staff panel (SU-114); one row per player
+            // referrals (SU-236): the network's settings, one code per player (a code belongs to one player), one row per player new to the network
+            st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "referral_settings (id INT NOT NULL PRIMARY KEY, settings TEXT NOT NULL, revision BIGINT NOT NULL) DEFAULT CHARSET=utf8mb4");
+            st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "referral_codes (uuid CHAR(36) NOT NULL PRIMARY KEY, name VARCHAR(32) NOT NULL, code CHAR(6) NOT NULL,"
+                    + " made_at BIGINT NOT NULL, UNIQUE KEY code (code)) DEFAULT CHARSET=utf8mb4");
+            st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "referrals (uuid CHAR(36) NOT NULL PRIMARY KEY, name VARCHAR(32) NOT NULL, referrer CHAR(36) NULL,"
+                    + " referrer_name VARCHAR(32) NOT NULL DEFAULT '', code VARCHAR(6) NOT NULL DEFAULT '', asked_at BIGINT NOT NULL, used_at BIGINT NOT NULL DEFAULT 0,"
+                    + " minutes INT NOT NULL DEFAULT 0, state VARCHAR(9) NOT NULL, tries INT NOT NULL DEFAULT 0, paid_at BIGINT NOT NULL DEFAULT 0,"
+                    + " cancelled_by VARCHAR(32) NOT NULL DEFAULT '', rewards MEDIUMTEXT NULL, handed INT NOT NULL DEFAULT 0, KEY referrer (referrer), KEY state (state)) DEFAULT CHARSET=utf8mb4");
+            if (!hasColumn(prefix + "referrals", "rewards")) { // a referrals table from before the payout (SU-238; never released: development databases)
+                st.executeUpdate("ALTER TABLE " + prefix + "referrals ADD COLUMN rewards MEDIUMTEXT NULL");
+            }
+            if (!hasColumn(prefix + "referrals", "told_referrer")) { // the payout popups shown (SU-239; never released: development databases)
+                st.executeUpdate("ALTER TABLE " + prefix + "referrals ADD COLUMN told_referrer BOOLEAN NOT NULL DEFAULT FALSE, ADD COLUMN told_new BOOLEAN NOT NULL DEFAULT FALSE");
+            }
+            if (!hasColumn(prefix + "referrals", "handed")) { // what each payout's handover did (SU-241; never released: development databases, whose payouts count as handed over)
+                st.executeUpdate("ALTER TABLE " + prefix + "referrals ADD COLUMN handed INT NOT NULL DEFAULT 0");
+                st.executeUpdate("UPDATE " + prefix + "referrals SET handed = " + com.mrgregles.bsp_server_utilities.referral.ReferralStore.HANDED_ALL + " WHERE state = 'paid'");
+            }
+            // the stacks owed from paid referrals, one row per stack, taken once only (SU-239, D1011)
+            st.executeUpdate("CREATE TABLE IF NOT EXISTS " + prefix + "referral_claims (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, owner CHAR(36) NOT NULL,"
+                    + " referral CHAR(36) NOT NULL, side VARCHAR(8) NOT NULL, item MEDIUMTEXT NOT NULL, made_at BIGINT NOT NULL, expires_at BIGINT NOT NULL,"
+                    + " KEY owner (owner), KEY expires (expires_at)) DEFAULT CHARSET=utf8mb4");
             if (!hasColumn(prefix + "talks", "last_kind")) { // a talks table from before the audit of SU-111 (never released; development databases)
                 st.executeUpdate("ALTER TABLE " + prefix + "talks ADD COLUMN last_kind VARCHAR(8) NOT NULL DEFAULT '', ADD KEY open_talks (is_open)");
             }
@@ -1530,6 +1552,472 @@ public final class JdbcBackend implements StorageBackend {
                 ps.addBatch();
             }
             ps.executeBatch();
+        }
+    }
+
+    // ------------------------------------------------------------------ referrals (SU-236)
+
+    @Override
+    @Nullable
+    public com.mrgregles.bsp_server_utilities.referral.ReferralSettings loadReferralSettings() throws SQLException {
+        try (Statement st = conn().createStatement(); ResultSet rs = st.executeQuery("SELECT settings FROM " + prefix + "referral_settings WHERE id = 1")) {
+            return rs.next() ? com.mrgregles.bsp_server_utilities.referral.ReferralSettings.decode(rs.getString(1)) : null;
+        }
+    }
+
+    @Override
+    public void saveReferralSettings(com.mrgregles.bsp_server_utilities.referral.ReferralSettings s) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("INSERT INTO " + prefix + "referral_settings (id, settings, revision) VALUES (1, ?, ?)"
+                + " ON DUPLICATE KEY UPDATE settings = IF(VALUES(revision) >= revision, VALUES(settings), settings), revision = GREATEST(revision, VALUES(revision))")) {
+            ps.setString(1, s.encode());
+            ps.setLong(2, s.revision());
+            ps.executeUpdate();
+        }
+    }
+
+    @Override
+    public com.mrgregles.bsp_server_utilities.referral.ReferralSettings startReferralSettings(com.mrgregles.bsp_server_utilities.referral.ReferralSettings fresh) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("INSERT IGNORE INTO " + prefix + "referral_settings (id, settings, revision) VALUES (1, ?, ?)")) {
+            ps.setString(1, fresh.encode());
+            ps.setLong(2, fresh.revision());
+            ps.executeUpdate();
+        }
+        com.mrgregles.bsp_server_utilities.referral.ReferralSettings stored = loadReferralSettings();
+        return stored != null ? stored : fresh;
+    }
+
+    private static final String CODE_COLS = "uuid, name, code, made_at";
+
+    @Nullable
+    private com.mrgregles.bsp_server_utilities.referral.ReferralStore.Code oneCode(String where, String value) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("SELECT " + CODE_COLS + " FROM " + prefix + "referral_codes WHERE " + where + " = ?")) {
+            ps.setString(1, value);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return null;
+                }
+                try {
+                    return new com.mrgregles.bsp_server_utilities.referral.ReferralStore.Code(UUID.fromString(rs.getString(1)), rs.getString(2), rs.getString(3), rs.getLong(4));
+                } catch (IllegalArgumentException e) {
+                    return null;
+                }
+            }
+        }
+    }
+
+    @Override
+    @Nullable
+    public com.mrgregles.bsp_server_utilities.referral.ReferralStore.Code referralCode(UUID player) throws SQLException {
+        return oneCode("uuid", player.toString());
+    }
+
+    @Override
+    @Nullable
+    public com.mrgregles.bsp_server_utilities.referral.ReferralStore.Code referralCodeByText(String code) throws SQLException {
+        return oneCode("code", code);
+    }
+
+    @Override
+    public boolean insertReferralCode(com.mrgregles.bsp_server_utilities.referral.ReferralStore.Code c) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("INSERT IGNORE INTO " + prefix + "referral_codes (" + CODE_COLS + ") VALUES (?, ?, ?, ?)")) {
+            ps.setString(1, c.player().toString());
+            ps.setString(2, clip(c.name(), 32));
+            ps.setString(3, c.code());
+            ps.setLong(4, c.madeAt());
+            return ps.executeUpdate() == 1;
+        }
+    }
+
+    @Override
+    public boolean changeReferralCode(UUID player, String code, long at) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("UPDATE " + prefix + "referral_codes SET code = ?, made_at = ? WHERE uuid = ?")) {
+            ps.setString(1, code);
+            ps.setLong(2, at);
+            ps.setString(3, player.toString());
+            return ps.executeUpdate() == 1;
+        } catch (SQLException e) {
+            if (e.getSQLState() != null && e.getSQLState().startsWith("23")) {
+                return false; // another player has that code (the unique key)
+            }
+            throw e;
+        }
+    }
+
+    private static final String REFERRAL_COLS = "uuid, name, referrer, referrer_name, code, asked_at, used_at, minutes, state, tries, paid_at, cancelled_by, rewards";
+
+    @Override
+    @Nullable
+    public com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral referral(UUID player) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("SELECT " + REFERRAL_COLS + " FROM " + prefix + "referrals WHERE uuid = ?")) {
+            ps.setString(1, player.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? readReferral(rs) : null;
+            }
+        }
+    }
+
+    @Nullable
+    private static com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral readReferral(ResultSet rs) throws SQLException {
+        try {
+            String referrer = rs.getString(3);
+            return new com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral(UUID.fromString(rs.getString(1)), rs.getString(2), referrer == null || referrer.isEmpty() ? null : UUID.fromString(referrer),
+                    rs.getString(4), rs.getString(5), rs.getLong(6), rs.getLong(7), rs.getInt(8), com.mrgregles.bsp_server_utilities.referral.ReferralStore.State.of(rs.getString(9)), rs.getInt(10),
+                    rs.getLong(11), rs.getString(12), rs.getString(13) == null ? "" : rs.getString(13));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /** {@code uuid IN (?, ?, …)} for {@code n} players. */
+    private static String inList(int n) {
+        return "uuid IN (" + String.join(", ", java.util.Collections.nCopies(n, "?")) + ")";
+    }
+
+    @Override
+    public List<UUID> addReferralMinute(java.util.Collection<UUID> players, int maxMinutes) throws SQLException {
+        List<UUID> due = new ArrayList<>();
+        if (players.isEmpty()) {
+            return due;
+        }
+        List<UUID> ids = new ArrayList<>(players);
+        try (PreparedStatement ps = conn().prepareStatement("UPDATE " + prefix + "referrals SET minutes = minutes + 1 WHERE " + inList(ids.size())
+                + " AND state IN ('playing', 'none') AND minutes < ?")) {
+            for (int i = 0; i < ids.size(); i++) {
+                ps.setString(i + 1, ids.get(i).toString());
+            }
+            ps.setInt(ids.size() + 1, maxMinutes);
+            ps.executeUpdate();
+        }
+        try (PreparedStatement ps = conn().prepareStatement("SELECT uuid FROM " + prefix + "referrals WHERE " + inList(ids.size()) + " AND state = 'playing' AND minutes >= ?")) {
+            for (int i = 0; i < ids.size(); i++) {
+                ps.setString(i + 1, ids.get(i).toString());
+            }
+            ps.setInt(ids.size() + 1, maxMinutes);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    try {
+                        due.add(UUID.fromString(rs.getString(1)));
+                    } catch (IllegalArgumentException ignored) {
+                        // not a player id
+                    }
+                }
+            }
+        }
+        return due;
+    }
+
+    @Override
+    public boolean payReferral(UUID player, UUID referrer, int maxMinutes, long at, String rewards, int weekCap, long weekStart,
+                               List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Claim> claims) throws SQLException {
+        // one transaction: the payout and its stacks together or not at all. The referrer's code row is locked first, so two
+        // servers paying one referrer's referrals take turns, and the cap is counted with a locking read (the newest rows).
+        Connection c = conn();
+        boolean auto = c.getAutoCommit();
+        c.setAutoCommit(false);
+        try {
+            try (PreparedStatement ps = c.prepareStatement("SELECT uuid FROM " + prefix + "referral_codes WHERE uuid = ? FOR UPDATE")) {
+                ps.setString(1, referrer.toString());
+                ps.executeQuery().close();
+            }
+            if (weekCap > 0) {
+                try (PreparedStatement ps = c.prepareStatement("SELECT COUNT(*) FROM " + prefix + "referrals WHERE referrer = ? AND state = 'paid' AND paid_at >= ? FOR UPDATE")) {
+                    ps.setString(1, referrer.toString());
+                    ps.setLong(2, weekStart);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next() && rs.getInt(1) >= weekCap) {
+                            c.rollback();
+                            return false;
+                        }
+                    }
+                }
+            }
+            int changed;
+            try (PreparedStatement ps = c.prepareStatement("UPDATE " + prefix + "referrals SET state = 'paid', paid_at = ?, rewards = ?, handed = 0"
+                    + " WHERE uuid = ? AND referrer = ? AND state = 'playing' AND minutes >= ?")) {
+                ps.setLong(1, at);
+                ps.setString(2, rewards);
+                ps.setString(3, player.toString());
+                ps.setString(4, referrer.toString());
+                ps.setInt(5, maxMinutes);
+                changed = ps.executeUpdate();
+            }
+            if (changed != 1) {
+                c.rollback();
+                return false;
+            }
+            insertReferralClaims(claims);
+            c.commit();
+            return true;
+        } catch (SQLException e) {
+            c.rollback();
+            throw e;
+        } finally {
+            c.setAutoCommit(auto);
+        }
+    }
+
+    @Override
+    public boolean claimReferralHandover(UUID player) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("UPDATE " + prefix + "referrals SET handed = " + com.mrgregles.bsp_server_utilities.referral.ReferralStore.HANDED_CLAIMED
+                + " WHERE uuid = ? AND state = 'paid' AND handed = 0")) {
+            ps.setString(1, player.toString());
+            return ps.executeUpdate() == 1;
+        }
+    }
+
+    @Override
+    public void setReferralHanded(UUID player, int mask) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("UPDATE " + prefix + "referrals SET handed = ? WHERE uuid = ?")) {
+            ps.setInt(1, mask);
+            ps.setString(2, player.toString());
+            ps.executeUpdate();
+        }
+    }
+
+    @Override
+    public int referralHanded(UUID player) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("SELECT handed FROM " + prefix + "referrals WHERE uuid = ? AND state = 'paid'")) {
+            ps.setString(1, player.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : -1;
+            }
+        }
+    }
+
+    @Override
+    public List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral> unhandedReferrals(long paidBefore, int limit) throws SQLException {
+        List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral> out = new ArrayList<>();
+        try (PreparedStatement ps = conn().prepareStatement("SELECT " + REFERRAL_COLS + " FROM " + prefix + "referrals WHERE state = 'paid' AND handed = 0 AND paid_at <= ?"
+                + " ORDER BY paid_at LIMIT ?")) {
+            ps.setLong(1, paidBefore);
+            ps.setInt(2, limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral r = readReferral(rs);
+                    if (r != null) {
+                        out.add(r);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public int paidReferralsSince(UUID referrer, long since) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("SELECT COUNT(*) FROM " + prefix + "referrals WHERE referrer = ? AND state = 'paid' AND paid_at >= ?")) {
+            ps.setString(1, referrer.toString());
+            ps.setLong(2, since);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        }
+    }
+
+    @Override
+    public boolean cancelReferral(UUID player, String by) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("UPDATE " + prefix + "referrals SET state = 'cancelled', cancelled_by = ? WHERE uuid = ? AND state = 'playing'")) {
+            ps.setString(1, clip(by, 32));
+            ps.setString(2, player.toString());
+            return ps.executeUpdate() == 1;
+        }
+    }
+
+    @Override
+    public void insertReferralClaims(List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Claim> claims) throws SQLException {
+        if (claims.isEmpty()) {
+            return;
+        }
+        try (PreparedStatement ps = conn().prepareStatement("INSERT INTO " + prefix + "referral_claims (owner, referral, side, item, made_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)")) {
+            for (com.mrgregles.bsp_server_utilities.referral.ReferralStore.Claim c : claims) {
+                ps.setString(1, c.owner().toString());
+                ps.setString(2, c.referral().toString());
+                ps.setString(3, c.side());
+                ps.setString(4, c.item());
+                ps.setLong(5, c.madeAt());
+                ps.setLong(6, c.expiresAt());
+                ps.addBatch();
+            }
+            ps.executeBatch();
+        }
+    }
+
+    @Override
+    public List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Claim> referralClaimsOf(UUID owner, long now) throws SQLException {
+        List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Claim> out = new ArrayList<>();
+        try (PreparedStatement ps = conn().prepareStatement("SELECT id, owner, referral, side, item, made_at, expires_at FROM " + prefix
+                + "referral_claims WHERE owner = ? AND expires_at > ? ORDER BY id")) {
+            ps.setString(1, owner.toString());
+            ps.setLong(2, now);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    try {
+                        out.add(new com.mrgregles.bsp_server_utilities.referral.ReferralStore.Claim(rs.getLong(1), UUID.fromString(rs.getString(2)), UUID.fromString(rs.getString(3)), rs.getString(4),
+                                rs.getString(5), rs.getLong(6), rs.getLong(7)));
+                    } catch (IllegalArgumentException ignored) {
+                        // not a player id
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public boolean takeReferralClaim(long id, UUID owner, long now) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("DELETE FROM " + prefix + "referral_claims WHERE id = ? AND owner = ? AND expires_at > ?")) {
+            ps.setLong(1, id);
+            ps.setString(2, owner.toString());
+            ps.setLong(3, now);
+            return ps.executeUpdate() == 1;
+        }
+    }
+
+    @Override
+    public int pruneReferralClaims(long now) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("DELETE FROM " + prefix + "referral_claims WHERE expires_at <= ?")) {
+            ps.setLong(1, now);
+            return ps.executeUpdate();
+        }
+    }
+
+    @Override
+    public List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral> untoldReferralPayouts(UUID player) throws SQLException {
+        List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral> out = new ArrayList<>();
+        try (PreparedStatement ps = conn().prepareStatement("SELECT " + REFERRAL_COLS + " FROM " + prefix + "referrals WHERE state = 'paid'"
+                + " AND ((uuid = ? AND told_new = FALSE) OR (referrer = ? AND told_referrer = FALSE)) ORDER BY paid_at")) {
+            ps.setString(1, player.toString());
+            ps.setString(2, player.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral r = readReferral(rs);
+                    if (r != null) {
+                        out.add(r);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public boolean markReferralTold(UUID referral, String side) throws SQLException {
+        String column = com.mrgregles.bsp_server_utilities.referral.ReferralStore.SIDE_REFERRER.equals(side) ? "told_referrer" : "told_new";
+        try (PreparedStatement ps = conn().prepareStatement("UPDATE " + prefix + "referrals SET " + column + " = TRUE WHERE uuid = ? AND " + column + " = FALSE")) {
+            ps.setString(1, referral.toString());
+            return ps.executeUpdate() == 1;
+        }
+    }
+
+    @Override
+    public List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral> recentReferrals(int limit) throws SQLException {
+        List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral> out = new ArrayList<>();
+        try (PreparedStatement ps = conn().prepareStatement("SELECT " + REFERRAL_COLS + " FROM " + prefix + "referrals WHERE referrer IS NOT NULL ORDER BY used_at DESC LIMIT ?")) {
+            ps.setInt(1, limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral r = readReferral(rs);
+                    if (r != null) {
+                        out.add(r);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Claim> referralClaimsFor(java.util.Collection<UUID> refs, long now) throws SQLException {
+        List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Claim> out = new ArrayList<>();
+        if (refs.isEmpty()) {
+            return out;
+        }
+        List<UUID> ids = new ArrayList<>(refs);
+        try (PreparedStatement ps = conn().prepareStatement("SELECT id, owner, referral, side, item, made_at, expires_at FROM " + prefix + "referral_claims WHERE referral IN ("
+                + String.join(", ", java.util.Collections.nCopies(ids.size(), "?")) + ") AND expires_at > ?")) {
+            for (int i = 0; i < ids.size(); i++) {
+                ps.setString(i + 1, ids.get(i).toString());
+            }
+            ps.setLong(ids.size() + 1, now);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    try {
+                        out.add(new com.mrgregles.bsp_server_utilities.referral.ReferralStore.Claim(rs.getLong(1), UUID.fromString(rs.getString(2)), UUID.fromString(rs.getString(3)), rs.getString(4),
+                                rs.getString(5), rs.getLong(6), rs.getLong(7)));
+                    } catch (IllegalArgumentException ignored) {
+                        // not a player id
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral> referralsBy(UUID referrer) throws SQLException {
+        List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral> out = new ArrayList<>();
+        try (PreparedStatement ps = conn().prepareStatement("SELECT " + REFERRAL_COLS + " FROM " + prefix + "referrals WHERE referrer = ? ORDER BY used_at DESC")) {
+            ps.setString(1, referrer.toString());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral r = readReferral(rs);
+                    if (r != null) {
+                        out.add(r);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public boolean insertReferral(com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral r) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("INSERT IGNORE INTO " + prefix + "referrals (" + REFERRAL_COLS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+            ps.setString(1, r.player().toString());
+            ps.setString(2, clip(r.name(), 32));
+            ps.setString(3, r.referrer() == null ? null : r.referrer().toString());
+            ps.setString(4, clip(r.referrerName(), 32));
+            ps.setString(5, r.code());
+            ps.setLong(6, r.askedAt());
+            ps.setLong(7, r.usedAt());
+            ps.setInt(8, r.minutes());
+            ps.setString(9, r.state().id());
+            ps.setInt(10, r.tries());
+            ps.setLong(11, r.paidAt());
+            ps.setString(12, clip(r.cancelledBy(), 32));
+            ps.setString(13, r.rewards().isEmpty() ? null : r.rewards());
+            return ps.executeUpdate() == 1;
+        }
+    }
+
+    @Override
+    public boolean setReferralTries(UUID player, int tries) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("UPDATE " + prefix + "referrals SET tries = ? WHERE uuid = ? AND state = 'asking'")) {
+            ps.setInt(1, tries);
+            ps.setString(2, player.toString());
+            return ps.executeUpdate() == 1;
+        }
+    }
+
+    @Override
+    public boolean referralNoCode(UUID player) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("UPDATE " + prefix + "referrals SET state = 'none' WHERE uuid = ? AND state = 'asking'")) {
+            ps.setString(1, player.toString());
+            return ps.executeUpdate() == 1;
+        }
+    }
+
+    @Override
+    public boolean useReferralCode(UUID player, UUID referrer, String referrerName, String code, long at, int maxMinutes) throws SQLException {
+        try (PreparedStatement ps = conn().prepareStatement("UPDATE " + prefix + "referrals SET state = 'playing', referrer = ?, referrer_name = ?, code = ?, used_at = ?"
+                + " WHERE uuid = ? AND state IN ('asking', 'none') AND minutes < ?")) {
+            ps.setString(1, referrer.toString());
+            ps.setString(2, clip(referrerName, 32));
+            ps.setString(3, code);
+            ps.setLong(4, at);
+            ps.setString(5, player.toString());
+            ps.setInt(6, maxMinutes);
+            return ps.executeUpdate() == 1;
         }
     }
 

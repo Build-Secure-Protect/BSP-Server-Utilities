@@ -703,6 +703,194 @@ public final class MemoryBackend implements StorageBackend {
         talks.deleteTalks(ids);
     }
 
+    // ------------------------------------------------------------------ referrals (SU-236)
+
+    private final com.mrgregles.bsp_server_utilities.referral.ReferralTable referrals = new com.mrgregles.bsp_server_utilities.referral.ReferralTable();
+
+    /** The referrals as a table (tests read and change it directly). */
+    public com.mrgregles.bsp_server_utilities.referral.ReferralTable referralTable() {
+        return referrals;
+    }
+
+    @Override
+    @Nullable
+    public com.mrgregles.bsp_server_utilities.referral.ReferralSettings loadReferralSettings() throws Exception {
+        check();
+        return referrals.loadReferralSettings();
+    }
+
+    @Override
+    public void saveReferralSettings(com.mrgregles.bsp_server_utilities.referral.ReferralSettings settings) throws Exception {
+        check();
+        referrals.saveReferralSettings(settings);
+    }
+
+    @Override
+    public com.mrgregles.bsp_server_utilities.referral.ReferralSettings startReferralSettings(com.mrgregles.bsp_server_utilities.referral.ReferralSettings fresh) throws Exception {
+        check();
+        return referrals.startReferralSettings(fresh);
+    }
+
+    @Override
+    @Nullable
+    public com.mrgregles.bsp_server_utilities.referral.ReferralStore.Code referralCode(UUID player) throws Exception {
+        check();
+        return referrals.referralCode(player);
+    }
+
+    @Override
+    @Nullable
+    public com.mrgregles.bsp_server_utilities.referral.ReferralStore.Code referralCodeByText(String code) throws Exception {
+        check();
+        return referrals.referralCodeByText(code);
+    }
+
+    @Override
+    public boolean insertReferralCode(com.mrgregles.bsp_server_utilities.referral.ReferralStore.Code code) throws Exception {
+        check();
+        return referrals.insertReferralCode(code);
+    }
+
+    @Override
+    public boolean changeReferralCode(UUID player, String code, long at) throws Exception {
+        check();
+        return referrals.changeReferralCode(player, code, at);
+    }
+
+    @Override
+    @Nullable
+    public com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral referral(UUID player) throws Exception {
+        check();
+        return referrals.referral(player);
+    }
+
+    @Override
+    public List<UUID> addReferralMinute(java.util.Collection<UUID> players, int maxMinutes) throws Exception {
+        check();
+        return referrals.addReferralMinute(players, maxMinutes);
+    }
+
+    @Override
+    public boolean payReferral(UUID player, UUID referrer, int maxMinutes, long at, String rewards, int weekCap, long weekStart,
+                               List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Claim> claims) throws Exception {
+        check();
+        return referrals.payReferral(player, referrer, maxMinutes, at, rewards, weekCap, weekStart, claims);
+    }
+
+    @Override
+    public boolean claimReferralHandover(UUID player) throws Exception {
+        check();
+        return referrals.claimReferralHandover(player);
+    }
+
+    @Override
+    public void setReferralHanded(UUID player, int mask) throws Exception {
+        check();
+        referrals.setReferralHanded(player, mask);
+    }
+
+    @Override
+    public int referralHanded(UUID player) throws Exception {
+        check();
+        return referrals.referralHanded(player);
+    }
+
+    @Override
+    public List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral> unhandedReferrals(long paidBefore, int limit) throws Exception {
+        check();
+        return referrals.unhandedReferrals(paidBefore, limit);
+    }
+
+    @Override
+    public int paidReferralsSince(UUID referrer, long since) throws Exception {
+        check();
+        return referrals.paidReferralsSince(referrer, since);
+    }
+
+    @Override
+    public boolean cancelReferral(UUID player, String by) throws Exception {
+        check();
+        return referrals.cancelReferral(player, by);
+    }
+
+    @Override
+    public void insertReferralClaims(List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Claim> claims) throws Exception {
+        check();
+        referrals.insertReferralClaims(claims);
+    }
+
+    @Override
+    public List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Claim> referralClaimsOf(UUID owner, long now) throws Exception {
+        check();
+        return referrals.referralClaimsOf(owner, now);
+    }
+
+    @Override
+    public boolean takeReferralClaim(long id, UUID owner, long now) throws Exception {
+        check();
+        return referrals.takeReferralClaim(id, owner, now);
+    }
+
+    @Override
+    public int pruneReferralClaims(long now) throws Exception {
+        check();
+        return referrals.pruneReferralClaims(now);
+    }
+
+    @Override
+    public List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral> untoldReferralPayouts(UUID player) throws Exception {
+        check();
+        return referrals.untoldReferralPayouts(player);
+    }
+
+    @Override
+    public boolean markReferralTold(UUID referral, String side) throws Exception {
+        check();
+        return referrals.markReferralTold(referral, side);
+    }
+
+    @Override
+    public List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral> recentReferrals(int limit) throws Exception {
+        check();
+        return referrals.recentReferrals(limit);
+    }
+
+    @Override
+    public List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Claim> referralClaimsFor(java.util.Collection<UUID> refs, long now) throws Exception {
+        check();
+        return referrals.referralClaimsFor(refs, now);
+    }
+
+    @Override
+    public List<com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral> referralsBy(UUID referrer) throws Exception {
+        check();
+        return referrals.referralsBy(referrer);
+    }
+
+    @Override
+    public boolean insertReferral(com.mrgregles.bsp_server_utilities.referral.ReferralStore.Referral referral) throws Exception {
+        check();
+        return referrals.insertReferral(referral);
+    }
+
+    @Override
+    public boolean setReferralTries(UUID player, int tries) throws Exception {
+        check();
+        return referrals.setReferralTries(player, tries);
+    }
+
+    @Override
+    public boolean referralNoCode(UUID player) throws Exception {
+        check();
+        return referrals.referralNoCode(player);
+    }
+
+    @Override
+    public boolean useReferralCode(UUID player, UUID referrer, String referrerName, String code, long at, int maxMinutes) throws Exception {
+        check();
+        return referrals.useReferralCode(player, referrer, referrerName, code, at, maxMinutes);
+    }
+
     @Override
     public String describe() {
         return "memory";

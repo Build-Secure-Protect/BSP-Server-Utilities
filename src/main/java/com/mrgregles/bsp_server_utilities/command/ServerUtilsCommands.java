@@ -67,6 +67,11 @@ public final class ServerUtilsCommands {
                         .then(Commands.literal("forget").requires(Perms::canEdit)
                                 .then(Commands.argument("server", StringArgumentType.string())
                                         .executes(c -> com.mrgregles.bsp_server_utilities.rooms.RoomsAdmin.forget(c.getSource(), StringArgumentType.getString(c, "server"))))))
+                // the REFERRALS tab on its own: how Moderators, who can't open /su, see it read-only (SU-240, D1010)
+                .then(Commands.literal("referrals").requires(ServerUtilsCommands::editorOrStaff).executes(c -> {
+                    com.mrgregles.bsp_server_utilities.referral.ReferralAdmin.openAlone(c.getSource().getPlayerOrException());
+                    return 1;
+                }))
                 .then(Commands.literal("away").requires(ServerUtilsCommands::staff).executes(c -> {
                     ServerPlayer p = c.getSource().getPlayerOrException();
                     boolean away = StaffDirectory.toggleAway(p);
@@ -161,6 +166,7 @@ public final class ServerUtilsCommands {
         }));
         com.mrgregles.bsp_server_utilities.support.SupportCommands.registerPlayer(d); // /support (D593, D595)
         com.mrgregles.bsp_server_utilities.tutorial.TutorialCommands.register(d); // /tutorial (D733)
+        com.mrgregles.bsp_server_utilities.referral.Perks.register(d); // /perks, /referral, /referral use (D1004, D1017, D1018)
         d.register(Commands.literal("actionlog").executes(c -> {
             com.mrgregles.bsp_server_utilities.log.LogSync.open(c.getSource().getPlayerOrException());
             return 1;

@@ -29,6 +29,15 @@ final class TestPlayers {
     private TestPlayers() {
     }
 
+    /** A second player object for the same account, as a new login makes. */
+    static ServerPlayer again(GameTestHelper h, ServerPlayer first) {
+        Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        new EmbeddedChannel(connection);
+        ServerPlayer player = new ServerPlayer(h.getLevel().getServer(), h.getLevel(), first.getGameProfile());
+        player.connection = new ServerGamePacketListenerImpl(h.getLevel().getServer(), connection, player);
+        return player;
+    }
+
     static ServerPlayer mockServerPlayer(GameTestHelper h) {
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         new EmbeddedChannel(connection); // registers and activates the handler, which gives the connection its channel

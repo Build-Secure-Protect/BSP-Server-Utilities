@@ -153,6 +153,19 @@ public final class ServerUtilsClientConfig {
         }
     }
 
+    /**
+     * Server Perks' SETTINGS page (SU-237, D1026 R3): one of the four switches set and saved at once, on this computer as
+     * the config file keeps it. Does nothing before the config is loaded.
+     */
+    public static void setSwitch(ForgeConfigSpec.BooleanValue which, boolean on) {
+        try {
+            which.set(on);
+            SPEC.save();
+        } catch (IllegalStateException e) {
+            // not loaded yet
+        }
+    }
+
     /** The featured server's address; "buildsecureprotect.com" before the config is loaded. */
     public static String featuredServer() {
         try {
