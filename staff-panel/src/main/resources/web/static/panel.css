@@ -525,7 +525,7 @@ select.mc { width: auto; flex: none; height: 30px; padding: 0 8px; color: var(--
 .mseg { display: flex; background: rgba(20,23,29,.93); border: 1px solid var(--ln); border-radius: 8px; padding: 2px; }
 .mseg button { background: none; border: 0; color: var(--mu); padding: 4px 9px; border-radius: 6px; font-size: 12px; cursor: pointer; }
 .mseg button.on { background: var(--teal); color: #0f1115; font-weight: 600; }
-.mpins .mtg { display: flex; gap: 4px; align-items: center; cursor: pointer; } .mpins input { accent-color: var(--teal); margin: 0; width: 14px; height: 14px; padding: 0; flex: none; }
+.mpins .mtg { display: flex; gap: 4px; align-items: center; cursor: pointer; } .mpins .mtg.off { opacity: .45; cursor: default; } /* Graves with no server to list them (D1038) */ .mpins input { accent-color: var(--teal); margin: 0; width: 14px; height: 14px; padding: 0; flex: none; }
 .mfol { margin-left: auto; background: var(--gold); color: #10151c; border-color: var(--gold); font-weight: 600; }
 .mfol b { color: #10151c; } .mfol button { background: none; border: 0; color: #10151c; cursor: pointer; font-weight: 700; padding: 0 2px; }
 .mcentre { text-decoration: underline; font-weight: 600 !important; }
@@ -544,6 +544,7 @@ select.mc { width: auto; flex: none; height: 30px; padding: 0 8px; color: var(--
 .mpin { position: absolute; z-index: 5; width: 240px; background: rgba(20,23,29,.97); border: 1px solid var(--ln); border-radius: 10px; padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 10px 26px rgba(0,0,0,.55); font-size: 12px; }
 .mpin .pt { display: flex; align-items: center; gap: 8px; } .mpin .pt b { flex: 1; font-size: 13px; }
 .mpin .close { background: none; border: 0; color: var(--mu); cursor: pointer; }
+.mpin .pt .grow { flex: 1; min-width: 0; } .mpin .pt .grow b { display: block; } .mpin .mgicon { width: 18px; height: 24px; flex: none; } /* a grave's box (D395 R1) */
 @media (min-width: 900px) {
   .mapview { height: calc(100vh - var(--alerth, 0px)); }
   /* the players as a window over the map (SU-79; D549 to D556, D560, D562 to D565, D567, D568; look A of set AE): placed by map.js */

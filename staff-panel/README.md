@@ -29,7 +29,7 @@ The whole setup, step by step and in order (the mods on the game servers and the
 - Built and tested (JUnit, `./gradlew -p staff-panel test`, 59 tests): the security core and staff accounts, the web server (Cloudflare check, POST checks, security headers, cookies, Owner-only pages), the live feed from Redis and the table, the config file, the login, setup and backup code pages, the frame with its tabs and staff online, the More tab with your login and the staff accounts.
 - Seen in a browser in `--demo` only. **Not yet run against Cloudflare, the real MariaDB or Redis, or the game servers.**
 - The Players tab as designed (SU-34): phone sheet and computer card, heads from skins (the panel needs to reach `textures.minecraft.net` over HTTPS for them; without it, plain faces).
-- Actions (SU-35): kick (the network kick through BSP-Velocity Additions 0.2.0), broadcast with the preview.
+- Actions (SU-35): kick (the network kick through BSP-Velocity Additions 0.2.1 or newer on the proxy), broadcast with the preview.
 - Graves (D295 to D302): look up and return; the items once BSP-InventorySync's SU-IS3 is built.
 - Chat (SU-36, D304 to D313): every server's public chat live, 30 days kept in `<prefix>web_chat` (shared with the game servers), search, speaking as [Staff] or [Server] to one server or the network. On a phone the Chat tab; on a computer the column on the right (over 1300 px always open; 900 to 1300 px behind the CHAT button).
 - The Staff tab (SU-37, D314 to D319, D327 to D329): the staff room and messages to one staff member or all staff, read marks, deleting within 5 minutes (Owners any), 30 days kept (unread messages until read). Panel only.

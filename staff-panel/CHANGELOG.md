@@ -1,5 +1,34 @@
 # BSP staff web panel: changelog
 
+## [Unreleased]
+
+## [0.17.0] - 2026-12-17
+
+Grave pins on the map (SU-243 to SU-245). Needs BSP-Server Utilities 0.33.0 with BSP-InventorySync 0.10.0 on at least one game server for the pins; with older game servers everything else works as before and the Graves switch stays grey. Audited before release by two independent reviews (the game server side, and the panel).
+
+### Added
+- Grave pins on the Map tab (D386, D395 R1, D1031 to D1039):
+  - **Which graves:** the graves standing in the world on each map's server and dimension. Graves that were put away or never placed get no pin.
+  - **The pin:** a pale grey headstone (`/static/map-grave.svg`), with the owner and the age under it ("Vexa · 2 h").
+  - **The box,** on a tap, as R1 drew it:
+    - "Vexa's grave", with its server and place under it ("Moongrove · -2244, 58, 936");
+    - "2 hours ago · 14 stacks · 35 XP · in the world";
+    - **Open on the Graves page**, which opens More › Graves looked up on the owner by their player id, so a changed or Bedrock name still finds them.
+    - Ages round as on the Graves page. A grave whose owner has no known name shows as "Someone".
+  - **The Graves switch** is on at first. When no game server can list every grave, it is grey, unticked and shows no pins, with the line "Graves need BSP-InventorySync 0.10.0 on a server".
+  - **Where the graves come from:** a game server whose snapshot says `allGraves`.
+    - One server is asked at most every 30 seconds, and the answer is shared by every staff member and every map.
+    - The server that answered last is asked again. After a failed read, the next server that can answer is asked.
+    - Pins from the last good answer are kept through failed reads for 5 minutes, then dropped rather than shown stale. When no server can answer, they go at once.
+  - **Each grave's pin keeps its own key,** so new deaths elsewhere don't make it again.
+  - **The live data** says, for each server, whether it lists graves (`allGraves`).
+  - **The demo** has six made-up graves on four servers.
+  - **The map's guide** (`docs/STAFF_MAP_SETUP.md`, part 7 and If something is wrong) and the setup guide's table explain a grey switch, and graves that appear on no map.
+
+### Changed
+- The map's shared reads (its warps and spawns, and its graves) have their own allowance of 12 a minute for the whole panel. They no longer count against the reads of whichever staff member's page asked, so map polling can't use up anyone's reads or fail because someone had used theirs.
+- The setup guide (`docs/STAFF_PANEL_SETUP.md`, part 1, step 2, and the row for a kicked player landing on another server) and the README name the version a kick needs on the proxy: BSP-Velocity Additions 0.2.1 or newer, where its network kick first shipped (request SU-VA3). A jar named `bsp_velocity_additions-0.2.0.jar` may not have it. The guide points to the newest jar in Velocity Additions' `build/libs/` instead of a fixed 0.2.1 file name.
+
 ## [0.16.0] - 2026-12-16
 
 Trusted devices (SU-231 to SU-234). Works with BSP-Server Utilities 0.30.0 or 0.31.x on the game servers: nothing on them changed. At its first start the panel adds columns to its own tables `panel_sessions` and `panel_staff`; an older panel still works with them.

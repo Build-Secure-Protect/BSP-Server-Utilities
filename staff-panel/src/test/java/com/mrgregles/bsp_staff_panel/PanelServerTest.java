@@ -1193,6 +1193,105 @@ class PanelServerTest {
     }
 
     @Test
+    void grave_pins_come_from_a_server_with_every_grave_kept_30_seconds_for_everyone() throws Exception {
+        java.nio.file.Path root = java.nio.file.Files.createTempDirectory("bluemap-graves");
+        try {
+            java.nio.file.Files.writeString(root.resolve("index.html"), "<!doctype html><title>BlueMap</title>");
+            java.nio.file.Files.createDirectories(root.resolve("maps/moongrove__overworld"));
+            server.withMap(root);
+            String o = owner();
+            java.util.List<JsonObject> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+            java.util.Set<String> failing = java.util.concurrent.ConcurrentHashMap.newKeySet();
+            com.mrgregles.bsp_staff_panel.act.Actions[] g = new com.mrgregles.bsp_staff_panel.act.Actions[1];
+            g[0] = new com.mrgregles.bsp_staff_panel.act.Actions(ActionsTest.KEY, (uid, at, kind, payload) -> {
+                JsonObject a = unsign(payload);
+                asked.add(a);
+                String reply = !a.get("action").getAsString().equals("graves_all") ? "{\"id\":\"" + uid + "\",\"ok\":false,\"message\":\"no\"}"
+                        : failing.contains(a.get("server").getAsString()) ? "{\"id\":\"" + uid + "\",\"ok\":false,\"message\":\"The graves could not be read: down\"}"
+                        : "{\"id\":\"" + uid + "\",\"ok\":true,\"message\":\"1 grave\",\"data\":[{\"owner\":\"0a\",\"ownerName\":\"Vexa\",\"shortId\":\"a3c09e71\",\"serverId\":\"Moongrove\","
+                        + "\"dimension\":\"minecraft:overworld\",\"x\":-2244,\"y\":64,\"z\":936,\"diedAt\":" + (clock.get() - 7_200_000L) + ",\"stacks\":14,\"xp\":160}]}";
+                new Thread(() -> g[0].acceptMessage(com.mrgregles.bsp_staff_panel.act.Actions.line("x", at, "answer", com.mrgregles.bsp_staff_panel.crypto.Signed.seal(ActionsTest.KEY, reply)))).start();
+            }, clock::get, 2);
+            server.withActions(g[0]);
+            String marks = "/map/maps/moongrove__overworld/live/markers.json";
+
+            feed.accept("Frostwarf", clock.get(), "{\"v\":1,\"server\":\"Frostwarf\",\"at\":1,\"graves\":true,\"allGraves\":false,\"players\":[]}");
+            JsonObject none = json(get(marks, "owner@bsp.test", o));
+            assertEquals(0, none.getAsJsonObject("bsp-graves").getAsJsonObject("markers").size(), "no server with BSP-InventorySync 0.10.0: no pins: " + none);
+            assertTrue(asked.stream().noneMatch(x -> x.get("action").getAsString().equals("graves_all")), "and never asked of a server that cannot answer");
+
+            clock.addAndGet(PanelServer.GRAVES_MS + 1);
+            feed.accept("Moongrove", clock.get(), "{\"v\":1,\"server\":\"Moongrove\",\"at\":1,\"graves\":true,\"allGraves\":true,\"players\":[]}");
+            feed.accept("Frostwarf", clock.get(), "{\"v\":1,\"server\":\"Frostwarf\",\"at\":2,\"graves\":true,\"players\":[]}"); // a snapshot without the flag (an older mod)
+            java.util.Map<String, Boolean> listed = new java.util.HashMap<>();
+            feed.json().getAsJsonArray("servers").forEach(e -> listed.put(e.getAsJsonObject().get("server").getAsString(), e.getAsJsonObject().get("allGraves").getAsBoolean()));
+            assertEquals(java.util.Map.of("Frostwarf", false, "Moongrove", true), listed, "the page's live data says which servers list graves, for the Graves switch (D1038)");
+            JsonObject first = json(get(marks, "owner@bsp.test", o));
+            JsonObject pins = first.getAsJsonObject("bsp-graves").getAsJsonObject("markers");
+            assertEquals(1, pins.size(), first.toString());
+            assertEquals("Vexa · 2 h", pins.entrySet().iterator().next().getValue().getAsJsonObject().get("detail").getAsString());
+            java.util.List<JsonObject> graveAsks = asked.stream().filter(x -> x.get("action").getAsString().equals("graves_all")).toList();
+            assertEquals(1, graveAsks.size());
+            assertEquals("Moongrove", graveAsks.get(0).get("server").getAsString(), "asked of the server that lists every grave");
+
+            json(get(marks, "owner@bsp.test", o));
+            json(get("/map/maps/frostwarf__overworld/live/markers.json", "owner@bsp.test", o));
+            assertEquals(1, asked.stream().filter(x -> x.get("action").getAsString().equals("graves_all")).count(), "kept 30 seconds, for every map and every page (D1033)");
+
+            clock.addAndGet(PanelServer.GRAVES_MS + 1);
+            feed.accept("Moongrove", clock.get(), "{\"v\":1,\"server\":\"Moongrove\",\"at\":2,\"graves\":true,\"allGraves\":true,\"players\":[]}"); // still live: a snapshot every 5 s
+            failing.add("Moongrove");
+            JsonObject failed = json(get(marks, "owner@bsp.test", o));
+            assertEquals(2, asked.stream().filter(x -> x.get("action").getAsString().equals("graves_all")).count(), "asked again after 30 seconds");
+            assertEquals(1, failed.getAsJsonObject("bsp-graves").getAsJsonObject("markers").size(), "a failed read keeps the pins from before");
+            json(get(marks, "owner@bsp.test", o));
+            assertEquals(2, asked.stream().filter(x -> x.get("action").getAsString().equals("graves_all")).count(), "and the failure is remembered: not asked on every poll");
+            assertEquals(401, get(marks, "owner@bsp.test", null).statusCode(), "a login is needed");
+
+            // a failing server is not asked again and again while another can answer (audit)
+            java.util.concurrent.atomic.AtomicInteger beats = new java.util.concurrent.atomic.AtomicInteger(3); // each snapshot newer than the last, as a server sends them
+            java.util.function.Consumer<String> beat = (flag) -> {
+                int at = beats.incrementAndGet();
+                feed.accept("Moongrove", clock.get(), "{\"v\":1,\"server\":\"Moongrove\",\"at\":" + at + ",\"graves\":true," + flag + "\"players\":[]}");
+                feed.accept("Boulderbrook", clock.get(), "{\"v\":1,\"server\":\"Boulderbrook\",\"at\":" + at + ",\"graves\":true," + flag + "\"players\":[]}");
+            };
+            java.util.function.Supplier<java.util.List<String>> askedOf = () -> asked.stream().filter(x -> x.get("action").getAsString().equals("graves_all")).map(x -> x.get("server").getAsString()).toList();
+            clock.addAndGet(PanelServer.GRAVES_MS + 1);
+            beat.accept("\"allGraves\":true,");
+            assertEquals(1, json(get(marks, "owner@bsp.test", o)).getAsJsonObject("bsp-graves").getAsJsonObject("markers").size());
+            assertEquals("Boulderbrook", askedOf.get().get(askedOf.get().size() - 1), "after Moongrove failed, the next able server is asked: " + askedOf.get());
+            clock.addAndGet(PanelServer.GRAVES_MS + 1);
+            beat.accept("\"allGraves\":true,");
+            json(get(marks, "owner@bsp.test", o));
+            assertEquals("Boulderbrook", askedOf.get().get(askedOf.get().size() - 1), "and asked again while it answers");
+            assertEquals(4, askedOf.get().size(), "one read each time: " + askedOf.get());
+
+            // a server that goes takes its pins with it: none while no server can list them (D1038, audit)
+            clock.addAndGet(5_000);
+            beat.accept("");
+            int before = askedOf.get().size();
+            assertEquals(0, json(get(marks, "owner@bsp.test", o)).getAsJsonObject("bsp-graves").getAsJsonObject("markers").size(), "no server lists graves: no pins at once");
+            assertEquals(before, askedOf.get().size(), "and nobody asked");
+
+            // pins from the last good answer are kept through failures for 5 minutes, then none (audit)
+            clock.addAndGet(PanelServer.GRAVES_MS + 1);
+            beat.accept("\"allGraves\":true,");
+            assertEquals(1, json(get(marks, "owner@bsp.test", o)).getAsJsonObject("bsp-graves").getAsJsonObject("markers").size(), "back: pins again: " + askedOf.get());
+            failing.add("Boulderbrook");
+            clock.addAndGet(PanelServer.GRAVES_MS + 1);
+            beat.accept("\"allGraves\":true,");
+            assertEquals(1, json(get(marks, "owner@bsp.test", o)).getAsJsonObject("bsp-graves").getAsJsonObject("markers").size(), "a failure: the pins from before");
+            clock.addAndGet(PanelServer.GRAVES_KEEP_MS);
+            beat.accept("\"allGraves\":true,");
+            assertEquals(0, json(get(marks, "owner@bsp.test", o)).getAsJsonObject("bsp-graves").getAsJsonObject("markers").size(), "failing past 5 minutes: none rather than old ones");
+        } finally {
+            try (java.util.stream.Stream<java.nio.file.Path> w = java.nio.file.Files.walk(root)) {
+                w.sorted(java.util.Comparator.reverseOrder()).forEach(x -> x.toFile().delete());
+            }
+        }
+    }
+
+    @Test
     void an_owner_chooses_the_maps_shown_and_hidden_maps_are_off_the_list_and_unreachable() throws Exception {
         java.nio.file.Path root = java.nio.file.Files.createTempDirectory("bluemap-web");
         try {

@@ -15,7 +15,7 @@ import java.util.concurrent.CompletableFuture;
 /**
  * The only class that touches BSP-InventorySync for the staff web panel: graves (D295 to D302; its D30), its api's
  * {@code graves(UUID)} and {@code returnGrave(UUID, id, by)}, and a player's items (SU-39), {@code read(UUID)}, from API
- * version 2 (its 0.7.0). Read by reflection, as this
+ * version 2 (its 0.7.0), and every grave on the network for the map's pins ({@code allGraves}, API 3, its 0.10.0). Read by reflection, as this
  * mod is not built against BSP-InventorySync; anything missing (not installed, older) makes it unavailable, never an error.
  * Both calls may come from any thread and their futures complete on the server thread.
  */
@@ -38,6 +38,32 @@ public final class InventorySync {
         default CompletableFuture<java.util.Optional<GraveContents>> graveItems(UUID player, String id) {
             return CompletableFuture.failedFuture(new UnsupportedOperationException("this BSP-InventorySync cannot list a grave's items"));
         }
+
+        /** Whether {@link #allGraves} answers for the network here: its API 3 (0.10.0, SU-IS4), read at run time, with its sync on. */
+        default boolean listsAll() {
+            return false;
+        }
+
+        /**
+         * Every grave still holding something on the network (its API 3 {@code allGraves}, SU-IS4), newest death first, at
+         * most {@code limit}, each as {@link #networkGrave}'s JSON: put-away and unplaced ones included, flagged. Failed
+         * when this BSP-InventorySync cannot.
+         */
+        default CompletableFuture<JsonArray> allGraves(int limit) {
+            return CompletableFuture.failedFuture(new UnsupportedOperationException("this BSP-InventorySync cannot list every grave"));
+        }
+    }
+
+    /**
+     * One {@code NetworkGrave(owner, ownerName, grave)} as JSON: its {@code GraveInfo}'s fields (as {@link #fields}),
+     * plus {@code owner} and {@code ownerName} (public for the GameTests' look-alike).
+     */
+    public static JsonObject networkGrave(Object ng) {
+        JsonObject o = fields(call(ng, "grave"));
+        o.addProperty("owner", String.valueOf(call(ng, "owner")));
+        Object name = call(ng, "ownerName");
+        o.addProperty("ownerName", name == null ? "" : name.toString());
+        return o;
     }
 
     /** A grave's items, as its {@code GraveItems}: the areas (read only) and the XP. */
@@ -302,7 +328,39 @@ public final class InventorySync {
             }
             Method graves = api.getMethod("graves", UUID.class), ret = api.getMethod("returnGrave", UUID.class, String.class, String.class);
             Method items = optionalMethod(api, "graveItems", UUID.class, String.class); // SU-IS3; graves work without it
+            // SU-IS4 (its 0.10.0): API_VERSION is a constant, so it is read here at run time, never compiled in
+            Method all = api.getField("API_VERSION").getInt(null) >= 3 ? optionalMethod(api, "allGraves", int.class) : null;
             return new Graves() {
+                @Override
+                public boolean listsAll() {
+                    // with its sync off it lists only this server's graves, so only a syncing server answers for the network
+                    // (audit); graves switched off there cannot be seen through its api: the panel moves to another server then
+                    return all != null && syncsHere();
+                }
+
+                @Override
+                @SuppressWarnings("unchecked")
+                public CompletableFuture<JsonArray> allGraves(int limit) {
+                    if (all == null) {
+                        return Graves.super.allGraves(limit);
+                    }
+                    try {
+                        return ((CompletableFuture<List<Object>>) all.invoke(null, limit)).thenApply(list -> {
+                            JsonArray out = new JsonArray();
+                            for (Object g : list) {
+                                try {
+                                    out.add(networkGrave(g));
+                                } catch (RuntimeException bad) {
+                                    // one grave that cannot be read is left out, never the whole list (audit)
+                                }
+                            }
+                            return out;
+                        });
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                        return CompletableFuture.failedFuture(e);
+                    }
+                }
+
                 @Override
                 @SuppressWarnings("unchecked")
                 public CompletableFuture<JsonArray> graves(UUID player) {

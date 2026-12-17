@@ -194,7 +194,8 @@ const MapView = (() => {
     const st = d.createElement("style");
     st.textContent = ".control-bar{display:none!important}.bm-marker-poi-label{display:none!important}"
       + ".bsp-offpin img{width:28px;height:28px;image-rendering:pixelated;filter:grayscale(1) brightness(.8);border:2px solid #aab0bc;border-radius:5px;box-shadow:0 0 0 2px #0f1115}"
-      + ".bsp-offpin .bm-marker-poi-label{display:block!important;font:600 11px sans-serif;color:#e8eaf0;background:rgba(20,23,29,.85);border:1px solid #4a505c;border-radius:5px;padding:1px 6px;white-space:nowrap}"; // an offline player's pin (R7)
+      + ".bsp-offpin .bm-marker-poi-label{display:block!important;font:600 11px sans-serif;color:#e8eaf0;background:rgba(20,23,29,.85);border:1px solid #4a505c;border-radius:5px;padding:1px 6px;white-space:nowrap}"
+      + ".bsp-grave .bm-marker-poi-label{display:block!important;font:600 10.5px sans-serif;color:#c9ced8;background:rgba(20,23,29,.85);border:1px solid #3a404c;border-radius:5px;padding:1px 6px;white-space:nowrap}"; // an offline player's pin (R7); a grave's owner and age under its pin (D1036, audit)
     d.head.appendChild(st);
     fit(); setTimeout(fit, 800); // BlueMap sizes its drawing when it starts: once the frame has its size, ask it again
     hook();
@@ -222,7 +223,7 @@ const MapView = (() => {
           pinBox = { set: id, data: m.data, x: (pt ? pt.clientX : r.width / 2) + r.left - sr.left, y: (pt ? pt.clientY : r.height / 2) + r.top - sr.top }; drawPinBox(); return true; };
       });
     });
-    const vis = { "bm-players": show.players, "bsp-warps": show.warps, "bsp-spawns": show.spawns, "bsp-graves": show.graves };
+    const vis = { "bm-players": show.players, "bsp-warps": show.warps, "bsp-spawns": show.spawns, "bsp-graves": show.graves && gravesUp() }; // no grave pins while no server can list them (D1038, audit)
     Object.entries(vis).forEach(([id, on]) => { const s = sets.get(id); if (s && s.visible !== on) s.visible = on; });
     MapRegions.sync(); // the region outlines of the map shown (SU-156)
   }
@@ -599,8 +600,8 @@ const MapView = (() => {
     bar.appendChild(seg);
     const pins = el("div", "mc mpins");
     [["players", "Players"], ["warps", "Warps"], ["spawns", "Spawns"], ["graves", "Graves"]].forEach(([k, t]) => {
-      const l = el("label", "mtg"); const c = el("input"); c.type = "checkbox"; c.checked = show[k]; c.dataset.keep = "mpin:" + k;
-      if (k === "graves") { c.disabled = true; l.title = "Graves show once BSP-InventorySync lists every grave (request SU-IS4)."; }
+      const l = el("label", "mtg"); const c = el("input"); c.type = "checkbox"; c.checked = show[k] && (k !== "graves" || gravesUp()); c.dataset.keep = "mpin:" + k; // a grey Graves switch is never ticked (audit)
+      if (k === "graves" && !gravesUp()) { c.disabled = true; l.classList.add("off"); l.title = "Graves need BSP-InventorySync 0.10.0 on a server."; } // D1038
       c.addEventListener("change", () => { show[k] = c.checked; hook(); });
       l.appendChild(c); l.appendChild(document.createTextNode(t)); pins.appendChild(l);
     });
@@ -673,17 +674,40 @@ const MapView = (() => {
   // a tapped pin (D395 R1): its name and server; for a warp or spawn, the player followed can be moved there (one tap, D348)
   // our own escaped labels (MapLive), read back as words; DOMParser's document is inert: nothing in it loads or runs (audit of SU-117)
   const text = (html) => new DOMParser().parseFromString(String(html || ""), "text/html").documentElement.textContent;
+  // a server lists every grave for the pins (its snapshot's allGraves: BSP-Server Utilities 0.33.0 with BSP-InventorySync 0.10.0, SU-244)
+  const gravesUp = () => (lastLive.servers || []).some((s) => s && s.allGraves === true);
+  // whose grave a pin is (D1035): the owner's id at the end of its key (MapLive), as names can change or be a Bedrock
+  // player's (audit); without one, the name in the box's title ("Vexa's grave") when it is one
+  function graveOwner(d) {
+    const id = /-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-\d+)?$/.exec(String(d.id || ""));
+    if (id) return id[1];
+    const m = /^(\.?[A-Za-z0-9_]{3,16})'s grave$/.exec(String(d.label || "").split("\n")[0]);
+    return m && m[1] !== "Someone" ? m[1] : "";
+  }
   function drawPinBox() {
     const old = stage && stage.querySelector(".mpin"); if (old) old.remove();
     if (!pinBox || !stage) return;
     const d = pinBox.data, b = el("div", "mpin popup"), label = String(d.label || ""), lines = String(d.detail || "").split("<br>"); // the label as written (MapLive)
     b.style.left = Math.max(8, Math.min(stage.clientWidth - 250, pinBox.x - 120)) + "px"; b.style.top = Math.max(8, Math.min(stage.clientHeight - 140, pinBox.y + 14)) + "px";
-    const t = el("div", "pt"); t.appendChild(el("b", null, label));
+    const grave = pinBox.set === "bsp-graves", gl = label.split("\n"); // a grave's label: its box's three lines (MapLive)
+    const t = el("div", "pt");
+    if (grave) { // as D395 R1 drew it: the pin, "Vexa's grave", its server and place under it
+      const ic = el("img", "mgicon"); ic.src = "/static/map-grave.svg"; ic.alt = ""; t.appendChild(ic);
+      const tt = el("div", "grow"); tt.appendChild(el("b", null, gl[0])); if (gl[1]) tt.appendChild(el("div", "sub", gl[1])); t.appendChild(tt);
+    } else t.appendChild(el("b", null, label));
     const x = el("button", "close", "✕"); x.type = "button"; x.addEventListener("click", () => { pinBox = null; drawPinBox(); });
     t.appendChild(x); b.appendChild(t);
-    if (lines[1]) b.appendChild(el("div", "sub", text(lines[1])));
+    if (grave) { if (gl[2]) b.appendChild(el("div", "sub wrap", gl[2])); } // its age, stacks and XP, whole over two lines if need be
+    else if (lines[1]) b.appendChild(el("div", "sub", text(lines[1])));
     const p = follow && !gone ? lastLive.players.find((y) => y.id === follow) : null;
-    if (pinBox.set !== "bsp-graves") {
+    if (grave) {
+      const who = graveOwner(d);
+      if (who) {
+        const open = el("button", "btn sm ghost", "Open on the Graves page"); open.type = "button"; open.dataset.keep = "mgrave";
+        open.addEventListener("click", () => { pinBox = null; drawPinBox(); openGraves(who); }); // More › Graves looked up on the owner (D1035)
+        b.appendChild(open);
+      } else b.appendChild(el("div", "note", "No name is known for this grave's owner."));
+    } else {
       if (p) {
         const box = pinBox, go = el("button", "btn sm", "Move " + p.name + " here"); go.type = "button"; go.disabled = !!box.busy;
         go.addEventListener("click", async () => {

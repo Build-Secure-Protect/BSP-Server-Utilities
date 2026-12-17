@@ -206,6 +206,9 @@ by itself, and BSP-Map (started again by Pterodactyl) does not see a share mount
 1. Pterodactyl › BSP-Staff-Panel › **Files** › `panel.properties`: `map.root=/mnt/bsp-map/web`. **Save Content**.
 2. **Restart** the panel. Its Map tab shows each map as it is drawn (heads appear at once: the panel puts them there,
    not BlueMap). Until BlueMap has written its page, the Map tab says the map is not set up yet.
+3. The pins come from the panel too: warps and spawns from BSP-Teleport, and graves standing in the world from a
+   game server with BSP-Server Utilities 0.33.0 and BSP-InventorySync 0.10.0 (read every 30 seconds). A grave's pin
+   shows its owner and age; a tap opens its box, and **Open on the Graves page** looks its owner up there.
 
 ## Afterwards
 - **Pack updates:** restart BSP-Map so it reads the mods again (SafeRoom's `mods` folder, so update SafeRoom's pack too).
@@ -247,6 +250,11 @@ by itself, and BSP-Map (started again by Pterodactyl) does not see a share mount
 - **A server's maps are missing in the panel's server list**: its `--server` name differs from the name the panel
   shows; run the script again with the panel's spelling (part 5).
 - **Heads do not move**: they come from the panel's own feed; check the Players tab shows the same players.
+- **The Graves switch is grey** ("Graves need BSP-InventorySync 0.10.0 on a server"): no game server sending to the
+  panel has BSP-Server Utilities 0.33.0 or newer with BSP-InventorySync 0.10.0 or newer. Update the jars (part 3 of
+  the panel's setup); pins come within 30 seconds of a server with both coming back.
+- **A server's graves are on no map**: BSP-InventorySync names a grave's server by BSP-Core's `serverId`, unless its own
+  `storage.serverId` is set to something else; make the two the same, as the panel's server names are.
 - **"Unsupported class file major version"** in BSP-Map's console: the Docker image is not Java 25 (part 4, step 2).
 - **"You must accept the required file download in order for BlueMap to work!"** (and BlueMap stops): `config/core.conf`
   was not the script's (it sets `accept-download: true`): put the script's folder in place again (part 5, step 4).

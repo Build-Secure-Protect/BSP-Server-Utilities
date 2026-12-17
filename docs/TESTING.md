@@ -4263,3 +4263,85 @@ Still 0.32.0 and protocol 16. These are the fixes from the second review (packet
 10. With rewards waiting, the "Open Server Perks" key in Controls opens REWARDS.
 
 **Known limit:** a popup in the queue is dropped if the question card or Perks replaces it while it is open. Its stacks wait in Perks › REWARDS and on the gold key.
+
+## 2026-12-17: every grave for the map, the game server's side (SU-242; D1031 to D1034)
+The panel's action `graves_all` and the snapshot's `allGraves`, through BSP-InventorySync 0.10.0's `allGraves` (its SU-IS4). Version 0.33.0; the client protocol stays 16. The panel does not ask for it yet: its side is SU-243 and SU-244.
+
+**Headless:** 453 GameTests pass, twice in a row (449 before). Four are new, in `WebGravePinsGameTests`:
+- without BSP-InventorySync, or with one older than 0.10.0 (API 2): refused with "needs BSP-InventorySync 0.10.0", never asked; the snapshot's `allGraves` false (and `graves` still true with API 2); true with 0.10.0;
+- Moderators, Admins and Owners all get the graves standing in the world: put-away, never-placed and malformed entries left out, newest death first, only the pin's eleven fields; 2,000 asked each time;
+- never more than 2,000 pins; BSP-InventorySync's failure said to staff;
+- a `NetworkGrave`-shaped record becomes the JSON the action reads (a missing name is empty).
+
+**Built but untested on the network** (needs BSP-InventorySync 0.10.0 on the server; the panel's side is not built yet, so these wait for SU-244's checks):
+1. The server's start: with BSP-InventorySync 0.10.0, the server's snapshot to the panel says `allGraves` true; with 0.9.x, false.
+2. With graves on two servers in MySQL, `graves_all` from the panel answers both servers' standing graves, newest first, with the owners' names.
+3. A grave put away (`graves.archiveAfterDays`) and one that could not be placed are not in the answer.
+4. A real InventorySync reading the real records by reflection (the GameTests use look-alike records): the fields match.
+
+## 2026-12-17: grave pins on the map, the panel's server side (SU-243; D1031 to D1036)
+Staff panel 0.17.0: `Feed.liveWithAllGraves`, `PanelServer.gravesNow` (30 s, shared, a failure remembered), the `bsp-graves` set in `MapLive.markers`, the icon `map-grave.svg`, the demo's `graves_all`. The page's switch is still greyed and the pin box has no OPEN ON THE GRAVES PAGE yet (SU-244).
+
+**Headless:** JUnit 270/270, twice (268 before). Two are new:
+- `MapLiveTest.graves_are_pins_on_their_own_map_with_the_owner_the_age_and_levels`: only the map's graves (server in any case, dimension), the label "Vexa · 2 h", the box line with 160 points as 10 levels and 552 as 20, a name made safe in the detail, "Someone" for no name, no levels part at 0, the set always there;
+- `PanelServerTest.grave_pins_come_from_a_server_with_every_grave_kept_30_seconds_for_everyone`: no server with `allGraves` means no pins and nobody asked; asked of the server that can, once in 30 s for every map and page; asked again after; a failure keeps the pins from before and is not asked again on every poll; a login needed.
+
+**Seen in `--demo`** (with a stand-in BlueMap folder, read through `markers.json`, not drawn on a map): Moongrove's overworld has Vexa's pin as D395 R1 drew it; Frostwarf, BSP-Spawn and Moongrove's Nether have their own; the icon is served.
+
+**Untested:**
+1. A real BlueMap page drawing the pins (the stand-in had no map). SU-244's checks will draw them on the demo map, if a BlueMap folder is at hand.
+2. The live network: a real `graves_all` from a game server with BSP-InventorySync 0.10.0, graves on two servers in MySQL, and the pins on the right maps. InventorySync names a grave's server by BSP-Core's `serverId` unless its own `storage.serverId` is set: a server where that differs from the panel's name shows its graves on no map.
+
+## 2026-12-17: grave pins on the Map tab, the page (SU-244; D1035, D1037, D1038)
+Staff panel 0.17.0: the Graves switch on when a live server lists every grave (`allGraves` in the live data), else grey with "Graves need BSP-InventorySync 0.10.0 on a server"; a grave pin's box with the owner, the line (wrapping), and **Open on the Graves page** (the owner's name from the pin's label; their id from the pin's key when no name is known); a grave's key in `markers.json` ends with the owner's id; the guides.
+
+**Headless:** JUnit 270/270, twice. `MapLiveTest` checks the owner's id at the end of a grave's key (and none when the owner is not an id); `PanelServerTest` checks the live data names which servers list graves (true for one with the flag, false for one without).
+
+**Seen in `--demo`** with a stand-in for BlueMap's page (it hands the panel's own `markers.json` to the Map tab as BlueMap's marker sets; nothing is drawn): the Graves switch on; a tap on Vexa's pin opens the box "Vexa / 2 hours ago · 14 stacks · 10 levels · in the world / Open on the Graves page", the line whole over two lines; the key opens More › Graves looked up on "Vexa"; on BSP-Spawn, the grave with no name ("Someone") opens the Graves page on its owner's id.
+
+**Untested:**
+1. **On a real BlueMap page:** the pins drawn at their places, the headstone icon's look and anchor beside the warp and spawn pins, a tap on a real pin. The stand-in gives each marker's data its key as `id`, as BlueMap's own markers do; if BlueMap's data has no `id`, a grave with no known name says "No name is known for this grave's owner." instead of the key. Check that one first.
+2. **The grey switch:** not seen (every demo server lists graves). With a panel and one game server on BSP-Server Utilities 0.32.0 (or BSP-InventorySync 0.9.x), the switch is grey with the line on hover; it lights within 5 seconds of a server with both coming back.
+3. **On a phone:** the box over the full-screen map, and the key opening the Graves page.
+4. **The live network:** the whole chain with real graves on two servers (the SU-242 and SU-243 checks above).
+
+## 2026-12-17: the audit of the grave pins (SU-245)
+Two independent reviews: the game server side (SU-242), and the panel (SU-243, SU-244). Each finding was checked against the code, and BlueMap 5.29's own marker code was read, before fixing.
+
+**Fixed, game server:**
+- A server says `allGraves` only when BSP-InventorySync's sync is on. With sync off, its answer would list only its own graves.
+- A grave record BSP-InventorySync cannot read is left out, instead of failing the whole list.
+- `graves_all` is checked to leave nothing in the Action Log.
+- The docs give `xp` as experience points.
+
+**Fixed, panel:**
+- **No pins while no server can list them.** The grey switch is unticked and its set is hidden. Pins from the last good answer stay through failed reads for 5 minutes, not for as long as the panel runs.
+- **A failed read moves to the next able server** (counted in the list as it stands then); the server that answers is kept.
+- **The map's shared reads have their own allowance** (12 a minute for the panel), off the staff member's reads.
+- **The owner and age show under each grave's pin.** BlueMap writes a marker's `detail` there, and its `label` only in its hidden side list. The box's lines moved into the label.
+- **The box as R1 drew it:** the headstone, "Vexa's grave", "Moongrove · -2244, 58, 936", then the age line, the stacks and the XP.
+- **XP as points, as on the Graves page.** A grave keeps at most 100 points in vanilla (7 a level), so levels counted from it read wrong (a level-20 player's grave showed "7 levels").
+- **Open on the Graves page looks the owner up by id.** The Graves page then shows their name in its box.
+- **A grave's key is its own** (short id and owner), not its place in the network list, so other deaths don't make every pin again.
+- **Ages round as on the Graves page.**
+
+**Not changed (choices as decided, or limits):**
+- The newest 2,000 graves are asked before put-away and unplaced ones are left out (D1032). On a network with more than 2,000 graves holding something, older standing graves get no pin, and nothing says the list was cut.
+- A server with graves switched off (`graves.enabled = false`, or Simply Graves) still says `allGraves`: BSP-InventorySync's api cannot tell. Its read fails, and the panel moves to the next server after 30 seconds. Request SU-IS5 asks for `gravesEnabled()`.
+- The grey switch's reason is a hover line (D1038), so a phone doesn't show it.
+- Warp and spawn pins have no name under them either. This was already so and is left as it was.
+- Two map refreshes (places, graves) at once can each hold one of the panel's 4 action slots for up to 6 seconds.
+
+**Headless:**
+- GameTests 453/453, twice.
+- JUnit 272/272: two new tests.
+  - `MapLiveTest.ages_round_as_the_graves_page_rounds_them`;
+  - `ActionsTest.the_map_s_shared_reads_have_their_own_allowance`.
+  - `PanelServerTest`'s grave test now also covers: the next server after a failure, a server leaving (no pins, nobody asked), and failing past 5 minutes (none).
+- Seen in `--demo` with the BlueMap stand-in: the R1 box, "Vexa · 2 h" in the marker's detail, and the key opening More › Graves on "Vexa" by her id.
+
+**Untested in game or on the network** (add to the SU-242 to SU-244 lists):
+1. On a real BlueMap page: the owner and age under each grave's pin, in its grey box, under the headstone; that it doesn't crowd a busy area. The other pins have none.
+2. The switch going grey and empty when the last server with `allGraves` stops, and coming back within 5 seconds of its return.
+3. Two servers with `allGraves`, the first with graves off: pins come from the second within a minute.
+4. A server with BSP-InventorySync's sync off: its snapshot says no `allGraves`.

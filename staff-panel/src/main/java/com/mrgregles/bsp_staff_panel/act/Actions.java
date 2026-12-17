@@ -133,6 +133,17 @@ public final class Actions {
         return read(server, by, rank, fields, waitSeconds);
     }
 
+    /** The map's shared reads (its warps and spawns, its graves), {@link #MAP_READS_PER_MINUTE} a minute for the whole panel. */
+    public static final int MAP_READS_PER_MINUTE = 12;
+
+    /**
+     * A read the map makes for every staff member at once (SU-245 audit): counted on the map's own allowance, not on the
+     * reads of the staff member whose page happened to ask, so it never uses up theirs nor fails because they used it.
+     */
+    public Answer mapRead(String server, String by, String rank, JsonObject fields) {
+        return askAll(java.util.List.of(server), by, rank, fields, "read:map", MAP_READS_PER_MINUTE, "map reads", waitSeconds).get(server);
+    }
+
     /** A read with its own wait (a market REFRESH). */
     public Answer read(String server, String by, String rank, JsonObject fields, int wait) {
         return askAll(java.util.List.of(server), by, rank, fields, "read:" + by, READS_PER_MINUTE, "reads", wait).get(server);

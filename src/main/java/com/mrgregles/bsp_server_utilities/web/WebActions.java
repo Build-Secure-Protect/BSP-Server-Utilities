@@ -1,5 +1,6 @@
 package com.mrgregles.bsp_server_utilities.web;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -370,6 +371,7 @@ public final class WebActions {
             case "kick" -> kick(server, a, id, by);
             case "broadcast" -> admin(a) ? broadcast(server, a, id, by) : new Answer(id, false, ADMINS_ONLY); // D250, checked here too (audit)
             case "graves" -> graves(a, id);
+            case "graves_all" -> gravesAll(a, id); // the map's grave pins (SU-242, D1031 to D1034): every rank, read only
             case "grave_return" -> admin(a) ? graveReturn(server, a, id, by) : new Answer(id, false, ADMINS_ONLY); // D296
             case "grave_items" -> graveItems(a, id);
             case "tp_places" -> WebTeleports.places(a, id);
@@ -494,6 +496,56 @@ public final class WebActions {
         return new Answer(id, true, "", null, g.graves(who).handle((list, t) -> t != null
                 ? new Answer(id, false, "The graves could not be read: " + cause(t))
                 : new Answer(id, true, list.size() + (list.size() == 1 ? " grave" : " graves"), list, null)));
+    }
+
+    /** How many of the newest graves the map asks BSP-InventorySync for (D1032). */
+    public static final int MAP_GRAVES = 2_000;
+    static final String NO_ALL_GRAVES = "The map's graves need BSP-InventorySync 0.10.0 or newer on this server.";
+    /** The fields a grave pin needs (D395 R1, D1036): whose, where, when, how much. */
+    private static final List<String> PIN_FIELDS = List.of("owner", "ownerName", "shortId", "serverId", "dimension", "x", "y", "z", "diedAt", "stacks", "xp");
+
+    /**
+     * Every grave standing in the world on the network, for the map's pins (SU-242; D1031 to D1034): the newest
+     * {@link #MAP_GRAVES} graves BSP-InventorySync lists, without those put away or never placed, newest death first, with
+     * only {@link #PIN_FIELDS}. Every rank; read only, nothing logged.
+     */
+    private static Answer gravesAll(JsonObject a, String id) {
+        com.mrgregles.bsp_server_utilities.compat.InventorySync.Graves g = com.mrgregles.bsp_server_utilities.compat.InventorySync.graves();
+        if (g == null || !g.listsAll()) {
+            return new Answer(id, false, NO_ALL_GRAVES);
+        }
+        return new Answer(id, true, "", null, g.allGraves(MAP_GRAVES).handle((list, t) -> {
+            if (t != null) {
+                return new Answer(id, false, "The graves could not be read: " + cause(t));
+            }
+            JsonArray pins = standing(list);
+            return new Answer(id, true, pins.size() + (pins.size() == 1 ? " grave" : " graves"), pins, null);
+        }));
+    }
+
+    /** The graves that stand in the world ({@code placed}, not {@code archived}; D1031), each cut to {@link #PIN_FIELDS}. */
+    public static JsonArray standing(@Nullable JsonArray all) {
+        JsonArray out = new JsonArray();
+        if (all == null) {
+            return out;
+        }
+        for (JsonElement e : all) {
+            if (!e.isJsonObject()) {
+                continue;
+            }
+            JsonObject g = e.getAsJsonObject();
+            if (!bool(g, "placed") || bool(g, "archived") || out.size() >= MAP_GRAVES) {
+                continue;
+            }
+            JsonObject pin = new JsonObject();
+            for (String k : PIN_FIELDS) {
+                if (g.has(k) && g.get(k).isJsonPrimitive()) {
+                    pin.add(k, g.get(k));
+                }
+            }
+            out.add(pin);
+        }
+        return out;
     }
 
     /** Returns one grave to its owner (BSP-InventorySync checks it may be returned, and logs it too). */

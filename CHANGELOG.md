@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-17
+
+Every grave on the network for the staff panel's map (SU-242, audited in SU-245). The client's network protocol is unchanged (16), so players need no new jar: only the game servers update. Use it with staff panel 0.17.0 and BSP-InventorySync 0.10.0.
+
+### Added
+- Every grave on the network for the staff panel's map (SU-242; D1031 to D1034): the panel's action `graves_all` answers, for every staff rank, the graves standing in the world on every server (none put away or never placed), newest death first, at most 2,000, with whose each is, where, when, its stacks and its experience points. It needs BSP-InventorySync 0.10.0 or newer on the server (its API version is checked at run time) with its sync on, so the answer covers the whole network; a server's snapshot says `allGraves` when both hold, and the panel asks only those. Read only, nothing logged. A grave BSP-InventorySync cannot read is left out, never the whole list.
+
 ## [0.32.0] - 2026-12-17
 
 Player referrals and Server Perks. A new player who came through a friend enters the friend's code; once they've played the hours, both get the rewards the admins set. The network protocol is 16, so the modpack and every server update together. Audited before release by two independent reviews (the server side, and the packets and screens).

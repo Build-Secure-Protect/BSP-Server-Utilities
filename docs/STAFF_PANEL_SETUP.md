@@ -93,18 +93,18 @@ You need these files. They are already built on your Mac:
      modpack and publish it now, so players update before the servers change.
    - If they differ, publish the pack in the same quiet hour as part 3: a player who updates before their server
      does is turned away from it, as is one who has not updated after.
-2. **Velocity Additions on the proxy.** A kick from the panel needs Velocity Additions' **network kick**, which is
-   only in its newer build. Check: open the proxy's server in Pterodactyl, then **Console**, and look at its start
-   (or restart it at a quiet moment). Three cases:
+2. **Velocity Additions on the proxy.** A kick from the panel needs Velocity Additions' **network kick**, which
+   needs **BSP-Velocity Additions 0.2.1 or newer** on the proxy (every jar from 0.2.1 to 0.3.4 has it; a jar named
+   `bsp_velocity_additions-0.2.0.jar` may not). Check: open the proxy's server in Pterodactyl, then **Console**, and
+   look at its start (or restart it at a quiet moment). Three cases:
    - It says `Network kicks: on, listening on bsp_server_utilities:proxy (BSP-Server Utilities)`: nothing to do.
    - It says `networkKick.enabled is false; ...`: **Files** › `plugins/bsp_velocity_additions/config.toml`, set
      `enabled = true` under `[networkKick]`, **Save Content**, restart the proxy.
-   - It says neither: the proxy has an older build without the network kick.
-     The newer one is on your Mac at `Github/BSP-Velocity Additions/build/libs/bsp_velocity_additions-0.2.1.jar`.
-     Proxy › **Files** › `plugins/`: delete the old `bsp_velocity_additions-*.jar`, upload that one, restart the
-     proxy, and check for the `Network kicks: on` line. It also brings Velocity Additions' other changes in 0.2.1
-     (its changelog: the tab list keeping RankUp's names, the rank refresh every 30 s, chat history on joining,
-     server images in chat, JourneyMap ids), untested on your proxy.
+   - It says neither: the proxy runs a build older than 0.2.1, without the network kick.
+     A newer one is on your Mac in `Github/BSP-Velocity Additions/build/libs/` (the `bsp_velocity_additions-*.jar`
+     there, 0.2.1 or newer). Proxy › **Files** › `plugins/`: delete the old `bsp_velocity_additions-*.jar`, upload
+     that one, restart the proxy, and check for the `Network kicks: on` line. It also brings Velocity Additions'
+     other changes since the old jar (its `CHANGELOG.md` lists them), untested on your proxy.
    Without this, a kick may move a player to another server instead of off the network.
 
 ## 2. Back up first
@@ -555,7 +555,8 @@ Cloudflare and passes the address's visitors to the panel. Nothing comes in thro
 | An action answers "No answer from <server> in 6 seconds" | that server did not hear the panel or its answer was lost; it may still have happened (check the LOG tab in game). An action that reaches a server after the panel stopped waiting is refused there |
 | `su status`: "no action from the panel is taken until webPanel.panelKey ... is set", or "is not the panel's public key" | part 7, step 3 (`panelKey`) |
 | `su status`: "webPanel.actionKey is not a key the panel made" | part 7, step 3 (`actionKey`) |
-| A kicked player lands on another server | the proxy's Velocity Additions network kick is off (part 1, step 2) |
+| A kicked player lands on another server | the proxy's Velocity Additions is older than 0.2.1, or its network kick is off (part 1, step 2) |
+| The map's Graves switch is grey | no game server has BSP-Server Utilities 0.33.0 with BSP-InventorySync 0.10.0 (the map's own guide, If something is wrong) |
 | "Items need BSP-InventorySync 0.7.0" / "Teleports need BSP-Teleport (its API 2)" / "need BSP-Core 1.16.0" (the market and lottery) / "need BSP-Core 1.18.0" (a player's Bank & Market) / "Bounties need BSP-Core 1.19.0" (the Bounty Board) | that jar is missing or older on the server the panel asked (part 3) |
 | Creating the panel's server (part 6, step 3): "Could not establish a connection to the machine running this server", and Pterodactyl's log (`/var/www/pterodactyl/storage/logs/laravel-<date>.log`) says `replacePlaceholders(): Argument #2 ($configs) must be of type object, array given` (Wings' log: `could not get server configuration from remote API`) | the egg's **Configuration Files** is `[]`: make it `{}` (and **Log Configuration** too), **Save**, create the server again (part 6, step 1) |
 | An emoji is missing from the Action Log | part 5, step 5 |

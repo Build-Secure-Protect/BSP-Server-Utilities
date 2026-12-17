@@ -19,6 +19,7 @@ const Graves = (() => {
     st.query = name; st.busy = true; st.result = null; st.answers = {}; st.armed = {}; st.items = {}; st.tip = null; st.returning = {}; App.refreshMore();
     const r = await call("/api/graves", { player: name });
     if (seq !== st.seq) return;
+    if (r && r.player && r.player.name && /^[0-9a-fA-F-]{36}$/.test(name)) st.query = r.player.name; // looked up by id (the map's pins): their name in the box
     st.result = r; st.busy = false; App.refreshMore();
   }
 

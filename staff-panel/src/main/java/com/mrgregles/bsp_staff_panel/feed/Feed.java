@@ -213,6 +213,11 @@ public final class Feed {
         return liveWith("graves");
     }
 
+    /** Live servers whose BSP-InventorySync 0.10.0 lists every grave for the map's pins (SU-243; their snapshot's {@code allGraves}). */
+    public List<String> liveWithAllGraves() {
+        return liveWith("allGraves");
+    }
+
     /** Live servers whose BSP-InventorySync reads a player's items (SU-39; their snapshot says so). */
     public List<String> liveWithItems() {
         return liveWith("items");
@@ -570,6 +575,7 @@ public final class Feed {
             s.addProperty("tp", e.snapshot.has("tp") && e.snapshot.get("tp").isJsonPrimitive() && e.snapshot.get("tp").getAsBoolean()); // SU-43
             s.addProperty("tpName", tpName(name));
             s.addProperty("market", flag(name, "market")); // SU-51
+            s.addProperty("allGraves", flag(name, "allGraves")); // it lists every grave for the map's pins (SU-244, D1038)
             long rat = regionsAt(name);
             if (rat >= 0) {
                 s.addProperty("regionsAt", rat); // its regions changed: the WORLDS tab and the map read them again (D781)

@@ -1960,7 +1960,7 @@ public final class PanelServer {
             byTp.put(feed.tpName(s).toLowerCase(Locale.ROOT), s);
         }
         f.add("servers", names);
-        com.mrgregles.bsp_staff_panel.act.Actions.Answer ans = act.read(able.get(0), me.mcName, me.rank.name(), f);
+        com.mrgregles.bsp_staff_panel.act.Actions.Answer ans = act.mapRead(able.get(0), me.mcName, me.rank.name(), f); // the map's own allowance (audit)
         if (!ans.ok() || ans.data() == null || !ans.data().isJsonObject()) {
             return held;
         }
@@ -1980,6 +1980,64 @@ public final class PanelServer {
         places = out;
         placesAt = now;
         return out;
+    }
+
+    // ------------------------------------------------------------------ the map's grave pins (SU-243; D1031 to D1034)
+
+    private volatile JsonArray graves;
+    private long gravesAt, gravesGoodAt;
+    private String gravesFrom; // the server that answered last; asked again while it answers
+    private String gravesFailed; // the server whose read failed last: the one after it is asked next (audit)
+    private final Object gravesLock = new Object();
+    /** How long the network's graves are kept for the map (D1033): one server asked at most this often, for every staff member. */
+    public static final long GRAVES_MS = 30_000L;
+    /** How long pins are kept from the last good answer while reads fail: then none rather than old ones (audit). */
+    public static final long GRAVES_KEEP_MS = 300_000L;
+
+    /**
+     * The graves standing in the world on the network ({@code graves_all}, asked of a server whose BSP-InventorySync 0.10.0
+     * lists them), kept {@link #GRAVES_MS} and shared by every map page; one refresh at a time, and a failure is remembered
+     * too, so the pins never queue behind a slow server. The server that answered last is asked again; after a failure the
+     * next able one. Pins from the last good answer stay through failures for {@link #GRAVES_KEEP_MS}; none once no server
+     * can answer (D1038). Null when there is nothing to show.
+     */
+    private JsonArray gravesNow(Account me) {
+        long now = clock.getAsLong();
+        List<String> able = feed.liveWithAllGraves();
+        String ask;
+        synchronized (gravesLock) {
+            if (able.isEmpty()) {
+                graves = null; // no server can list them: no pins, as the switch says (audit)
+                gravesFrom = null;
+                return null;
+            }
+            if (graves != null && now - gravesGoodAt > GRAVES_KEEP_MS) {
+                graves = null; // too old to show as standing
+            }
+            if (now - gravesAt < GRAVES_MS) {
+                return graves;
+            }
+            gravesAt = now; // claimed: other pages take the copy held meanwhile
+            ask = gravesFrom != null && able.contains(gravesFrom) ? gravesFrom : able.get((able.indexOf(gravesFailed) + 1) % able.size()); // -1 + 1: the first
+        }
+        com.mrgregles.bsp_staff_panel.act.Actions act = actions;
+        if (act == null) {
+            return graves;
+        }
+        JsonObject f = new JsonObject();
+        f.addProperty("action", "graves_all");
+        com.mrgregles.bsp_staff_panel.act.Actions.Answer ans = act.mapRead(ask, me.mcName, me.rank.name(), f);
+        synchronized (gravesLock) {
+            if (!ans.ok() || ans.data() == null || !ans.data().isJsonArray()) {
+                gravesFailed = ask; // the next able server next time, as the list stands then (audit)
+                gravesFrom = null;
+                return graves;
+            }
+            graves = ans.data().getAsJsonArray();
+            gravesGoodAt = now;
+            gravesFrom = ask;
+            return graves;
+        }
     }
 
     /** The market and the lottery (SU-51; D400 to D415): reads for every rank, DRAW for Admins and Owners. */
@@ -3091,9 +3149,10 @@ public final class PanelServer {
                 case "markers.json" -> {
                     Optional<Account> a = session(ex, id);
                     JsonObject places = a.isEmpty() ? null : placesNow(a.get());
+                    JsonArray standing = a.isEmpty() ? null : gravesNow(a.get()); // the grave pins (SU-243), every rank (D1034)
                     Map<String, String> byTp = new java.util.HashMap<>();
                     feed.live().forEach(x -> byTp.put(feed.tpName(x).toLowerCase(Locale.ROOT), x));
-                    json(ex, 200, MapLive.markers(places, n -> byTp.getOrDefault(n.toLowerCase(Locale.ROOT), n), live.group(1)));
+                    json(ex, 200, MapLive.markers(places, standing, clock.getAsLong(), n -> byTp.getOrDefault(n.toLowerCase(Locale.ROOT), n), live.group(1)));
                 }
                 default -> text(ex, 404, "No live stream here: BlueMap's page reads players.json instead."); // its polling stays on
             }

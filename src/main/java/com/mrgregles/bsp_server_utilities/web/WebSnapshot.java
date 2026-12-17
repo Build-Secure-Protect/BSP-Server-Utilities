@@ -40,7 +40,9 @@ public final class WebSnapshot {
         if (!addr.isEmpty()) {
             o.addProperty("addr", addr); // where the panel checks this server's port when it goes quiet (SU-169, D832)
         }
-        o.addProperty("graves", com.mrgregles.bsp_server_utilities.compat.InventorySync.graves() != null); // where the panel asks about graves (audit)
+        com.mrgregles.bsp_server_utilities.compat.InventorySync.Graves graves = com.mrgregles.bsp_server_utilities.compat.InventorySync.graves();
+        o.addProperty("graves", graves != null); // where the panel asks about graves (audit)
+        o.addProperty("allGraves", graves != null && graves.listsAll()); // where the panel asks for the map's grave pins (SU-242): BSP-InventorySync 0.10.0
         o.addProperty("items", com.mrgregles.bsp_server_utilities.compat.InventorySync.items() != null); // where the panel reads items (SU-39)
         com.mrgregles.bsp_server_utilities.compat.BspTeleport.Api tp = com.mrgregles.bsp_server_utilities.compat.BspTeleport.api();
         o.addProperty("tp", tp != null); // where the panel moves players (SU-43)

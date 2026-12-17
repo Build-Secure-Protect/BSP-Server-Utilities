@@ -83,6 +83,25 @@ final class Demo {
                         + (what.equals("inv_add") ? "{\"action\":\"inv_take\",\"area\":\"" + area + "\",\"hash\":\"0123456789ab\",\"count\":" + count + "}"
                         : "{\"action\":\"inv_add\",\"area\":\"" + area + "\",\"item\":\"minecraft:stone\",\"snbt\":\"\",\"count\":" + count + "}") + "}";
             }
+            if (what.equals("graves_all")) { // SU-243: made-up graves standing in the world, as the game server's graves_all (newest first)
+                StringBuilder g = new StringBuilder(",\"data\":[");
+                Object[][] graves = {
+                        {"Vexa", "a3c09e71", "Moongrove", "minecraft:overworld", -2244, 64, 936, 7_200_000L, 14, 35},
+                        {"Kestrel_88", "5d2b8f10", "Frostwarf", "minecraft:overworld", 1490, 41, -588, 1_500_000L, 22, 100},
+                        {"RuneSmith", "c41f7a02", "BSP-Spawn", "minecraft:overworld", 140, 70, -52, 2_400_000L, 3, 7},
+                        {"Vexa", "b71e04d9", "Moongrove", "minecraft:the_nether", 112, 31, -40, 86_400_000L, 6, 5},
+                        {"Old_Miner", "9e0d33a7", "Frostwarf", "minecraft:overworld", 2190, 58, 160, 5 * 86_400_000L, 31, 0},
+                        {"", "0f8a6c55", "BSP-Spawn", "minecraft:overworld", -290, 63, 236, 9 * 86_400_000L, 1, 0}};
+                for (int i = 0; i < graves.length; i++) {
+                    Object[] v = graves[i];
+                    String name = (String) v[0];
+                    g.append(i == 0 ? "" : ",").append("{\"owner\":\"").append(java.util.UUID.nameUUIDFromBytes((name.isEmpty() ? "nobody" : name).getBytes()))
+                            .append("\",\"ownerName\":\"").append(name).append("\",\"shortId\":\"").append(v[1]).append("\",\"serverId\":\"").append(v[2])
+                            .append("\",\"dimension\":\"").append(v[3]).append("\",\"x\":").append(v[4]).append(",\"y\":").append(v[5]).append(",\"z\":").append(v[6])
+                            .append(",\"diedAt\":").append(now - (Long) v[7]).append(",\"stacks\":").append(v[8]).append(",\"xp\":").append(v[9]).append("}");
+                }
+                extra = g.append("]").toString();
+            }
             if (what.equals("tp_places")) { // SU-43: made-up warps and spawns, as BSP-Teleport's API 2
                 extra = ",\"data\":{\"tpName\":\"BSP-Spawn\",\"warps\":["
                         + "{\"name\":\"spawn\",\"server\":\"BSP-Spawn\",\"world\":\"minecraft:overworld\",\"x\":0.5,\"y\":80,\"z\":0.5,\"restricted\":false,\"portal\":false},"
@@ -612,6 +631,7 @@ final class Demo {
                 o.addProperty("mspt", 18 + r.nextInt(20));
                 o.addProperty("max", 100);
                 o.addProperty("graves", true);
+                o.addProperty("allGraves", true); // SU-243: BSP-InventorySync 0.10.0 on every demo server
                 o.addProperty("items", true);
                 o.addProperty("tp", true);
                 o.addProperty("tpName", server[0]);
