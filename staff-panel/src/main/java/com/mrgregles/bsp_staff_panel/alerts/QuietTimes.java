@@ -215,6 +215,46 @@ public final class QuietTimes {
         return before;
     }
 
+    /** Marks a MAINTENANCE that network maintenance started (ACCESS, D1069), in the saved "by": it outlives a panel restart. */
+    public static final String ACCESS_MARK = " · ACCESS";
+
+    /**
+     * Alerts ON to MAINTENANCE for network maintenance, in one step (nobody can pause in between). Returns its
+     * {@code since}, or 0 when alerts were not ON (left as they are, and not ACCESS's to end).
+     */
+    public synchronized long startForAccess(String who, String whoEmail) {
+        expire(clock.getAsLong());
+        if (state.mode != Mode.ON) {
+            return 0L;
+        }
+        String by = (who.length() > 32 - ACCESS_MARK.length() ? who.substring(0, 32 - ACCESS_MARK.length()) : who) + ACCESS_MARK;
+        try {
+            setMode(by, whoEmail, "MAINTENANCE", false);
+        } catch (Refused r) {
+            return 0L;
+        }
+        return state.since;
+    }
+
+    /** The {@code since} of the MAINTENANCE network maintenance started (kept across restarts, and through 6 more hours by hand), or 0. */
+    public synchronized long accessSince() {
+        expire(clock.getAsLong());
+        return state.mode == Mode.MAINTENANCE && state.by.endsWith(ACCESS_MARK) ? state.since : 0L;
+    }
+
+    /** Ends that MAINTENANCE, in one step, only if it is still the one network maintenance started; true when it did. */
+    public synchronized boolean endForAccess(String who, String whoEmail) {
+        if (accessSince() == 0L) {
+            return false;
+        }
+        try {
+            setMode(who, whoEmail, "ON", false);
+            return true;
+        } catch (Refused r) {
+            return false;
+        }
+    }
+
     /** Adds a window ({@code id} absent or 0) or changes one, from the page's form (R2). Returns the window's id. */
     public synchronized long saveWindow(String who, String whoEmail, JsonObject b) throws Refused {
         long now = clock.getAsLong();

@@ -54,6 +54,7 @@ const AlertsView = (() => {
   function banner() {
     const bar = $("alertbar"); if (!bar) return;
     bar.textContent = "";
+    if (typeof AccessView !== "undefined") AccessView.bannerLines(bar); // network maintenance and the whitelist, first (D1075)
     const onWorlds = typeof tab !== "undefined" && tab === "Worlds";
     if (data) {
       const q = data.quiet;
@@ -108,7 +109,8 @@ const AlertsView = (() => {
     t.appendChild(el("b", null, paused ? "Alerts are paused" : "Alerts are off"));
     t.appendChild(document.createTextNode(paused
       ? " since " + day(q.since) + " (" + q.by + "), " + length(Date.now() - q.since) + ": no alerts and no emails until someone resumes them."
-      : " for maintenance since " + hm(q.since) + " (" + q.by + "). On again by themselves at " + hm(q.until) + "."));
+      : " for maintenance since " + hm(q.since) + " (" + q.by + "). On again by themselves at " + hm(q.until)
+        + (typeof AccessView !== "undefined" && AccessView.alertsLinked() ? ", or when network maintenance ends." : ".")));
     b.appendChild(t);
     if (data.canEdit) {
       const k = el("button", "alkey", paused ? "RESUME ALERTS" : "ALERTS ON"); k.type = "button"; k.dataset.keep = "al:modeon";

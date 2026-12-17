@@ -33,6 +33,7 @@ public final class RedisListener {
     private volatile String lastError = "";
     private String lastSaid = "";
     private final Consumer<String> log;
+    private volatile Runnable onSubscribed = () -> { };
 
     public RedisListener(String host, int port, String user, String password, String channel, Consumer<String> onMessage) {
         this(host, port, user, password, channel, onMessage, line -> System.out.println("[panel] " + line));
@@ -49,6 +50,12 @@ public final class RedisListener {
         this.onMessage = onMessage;
         thread = new Thread(this::loop, "panel-redis");
         thread.setDaemon(true);
+    }
+
+    /** Run on this listener's thread each time the subscription is (re)made (the proxy link reads its key then, SU-253). */
+    public RedisListener onSubscribed(Runnable r) {
+        onSubscribed = r;
+        return this;
     }
 
     public RedisListener start() {
@@ -101,7 +108,8 @@ public final class RedisListener {
                 Object reply = read(in);
                 if (reply instanceof Error e) {
                     throw new IOException("Redis refused to subscribe: " + e.text + (e.text.startsWith("NOAUTH") ? " (redis.password is empty or wrong)"
-                            : e.text.startsWith("NOPERM") ? " (the Redis user needs the channel: &* or &bsp_su:*)" : ""));
+                            : e.text.startsWith("NOPERM") ? (channel.startsWith("bsp_su:") ? " (the Redis user needs the channel: &* or &bsp_su:*)"
+                            : " (the Redis user needs the channel: &" + channel + ")") : ""));
                 }
                 if (!(reply instanceof List<?> ok && ok.size() == 3 && "subscribe".equals(ok.get(0)))) {
                     throw new IOException("Redis did not confirm the subscription: " + reply);
@@ -109,6 +117,11 @@ public final class RedisListener {
                 subscribed = true;
                 lastError = "";
                 say("Redis " + host + ":" + port + ": listening on " + channel);
+                try {
+                    onSubscribed.run();
+                } catch (RuntimeException e) {
+                    lastError = "after subscribing: " + e;
+                }
                 retry = FIRST_RETRY_MS;
                 boolean pinged = false;
                 while (running) {

@@ -540,6 +540,53 @@ public final class PanelServer {
     private volatile long lastTestEmail;
     private String lastAlerts = "";
 
+    private volatile com.mrgregles.bsp_staff_panel.access.AccessDesk accessDesk;
+    private volatile boolean lastAccessReporting;
+
+    /** The ACCESS page (VA-SU1, SU-254): network maintenance and the whitelist on BSP-Velocity Additions. */
+    public PanelServer withAccess(com.mrgregles.bsp_staff_panel.access.AccessDesk d) {
+        this.accessDesk = d;
+        if (d != null) {
+            lastAccessReporting = d.link().reporting();
+            d.onChange(this::accessChanged);
+        }
+        return this;
+    }
+
+    private final java.util.concurrent.atomic.AtomicBoolean accessPending = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Every open page reads ACCESS again: the gold line shows on every tab for every rank (D1075). One event per burst,
+     * sent by the next once-a-second push (a flood on the state channel never becomes a flood of reads, audit).
+     */
+    private void accessChanged() {
+        accessPending.set(true);
+    }
+
+    /** {@code /api/access} for anyone logged in; the changes for the ranks D1067 names (checked in the desk). */
+    private void accessPost(HttpExchange ex, AccessJwt.Identity id, String path, JsonObject b) throws Exception {
+        Optional<Account> a = session(ex, id);
+        if (a.isEmpty()) {
+            json(ex, 401, refused("Log in again."));
+            return;
+        }
+        com.mrgregles.bsp_staff_panel.access.AccessDesk d = accessDesk;
+        if (d == null) {
+            json(ex, 200, refused("Network access is not set up on this panel."));
+            return;
+        }
+        Account me = a.get();
+        JsonObject o = switch (path) {
+            case "/api/access" -> d.json(me);
+            case "/api/access/maintenance" -> d.maintenance(me, str(b, "what"), b.has("minutes") && b.get("minutes").isJsonPrimitive()
+                    && b.get("minutes").getAsJsonPrimitive().isNumber() ? b.get("minutes").getAsLong() : -1L, bool(b, "pauseAlerts"), bool(b, "second"));
+            case "/api/access/whitelist" -> d.whitelist(me, bool(b, "on"), bool(b, "second"));
+            default -> d.allow(me, bool(b, "add"), str(b, "name"), bool(b, "second"));
+        };
+        boolean change = !path.equals("/api/access");
+        json(ex, change && o.has("message") && !o.get("ok").getAsBoolean() && o.get("message").getAsString().startsWith("Only ") ? 403 : 200, o);
+    }
+
     /** The server alerts (SU-167; D826 to D834): what WORLDS and the banner show, and an Owner's test email. */
     public PanelServer withAlerts(com.mrgregles.bsp_staff_panel.alerts.Alerts a) {
         this.alerts = a;
@@ -907,6 +954,7 @@ public final class PanelServer {
             case "/api/alerts" -> alertsGet(ex, id); // SU-167
             case "/api/alerts/test" -> alertsTest(ex, id);
             case "/api/alerts/mode", "/api/alerts/window/save", "/api/alerts/window/remove" -> alertsChange(ex, id, path, body); // SU-179
+            case "/api/access", "/api/access/maintenance", "/api/access/whitelist", "/api/access/allow" -> accessPost(ex, id, path, body); // SU-254 (VA-SU1)
             case "/api/staff/add" -> staffAdd(ex, id, body);
             case "/api/staff/action" -> staffAction(ex, id, body);
             case "/api/staff/devices" -> staffDevices(ex, id, body); // SU-233
@@ -3220,6 +3268,19 @@ public final class PanelServer {
                     }
                 } catch (RuntimeException bad) {
                     System.err.println("[panel] server alerts on the pages: " + bad); // never stops the live feed
+                }
+            }
+            com.mrgregles.bsp_staff_panel.access.AccessDesk ad = accessDesk;
+            if (ad != null) {
+                boolean rep = ad.link().reporting();
+                if (rep != lastAccessReporting) { // the proxy stopped or started reporting: no state arrives to say so (D1074)
+                    lastAccessReporting = rep;
+                    accessChanged();
+                }
+                if (accessPending.getAndSet(false)) {
+                    for (Live l : live) {
+                        write(l, "event: access\ndata: {}\n\n");
+                    }
                 }
             }
             long now = clock.getAsLong();

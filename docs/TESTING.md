@@ -4584,3 +4584,48 @@ Mod 0.34.0 and panel 0.18.0. Three independent read-only reviews: the game serve
 8. On a phone: MAINT. and UNDO in the header, and a wrong code in the MAINTENANCE drawer shows its refusal inside the drawer.
 9. A game server with `webPanel.enabled = false` at start, then switched on in its network file: within 30 seconds its mod list is in `web_mods` and CHECK matches it.
 10. UNDO after adding a jar to one server's `mods` by SFTP: that server is refused with the jar's name, the others go ahead.
+
+## 2026-12-17: the ACCESS page, the link to the proxy (SU-253; VA-SU1, D1071, D1074)
+
+Built in panel 0.19.0 (not released). JUnit: `ProxyLinkTest`, 9 tests (the state as the contract shows it, reporting for 180 s, the key's time, a command's answer by id, timeouts and another id's answer, refusals before sending, the signature checked with `panelKey`, GET against a stand-in Redis, the key read on each subscribe). Not tried against the real proxy yet: these need BSP-Velocity Additions 0.4.0 on the proxy with `access.toml` `enabled = true` and `[redis] enabled = true`.
+
+- [ ] The panel's log, a minute after start, says "the proxy is reporting its access state". With the proxy stopped, within 4 minutes it says "not reporting" (the page's red line comes within 3, or up to 6 if the proxy's clock runs ahead).
+- [ ] If the panel's Redis user may only use `bsp_su:*`, the log names what is missing: the channel `&bsp_velocity_additions:access_state`, or reading the key `bsp_velocity_additions:access_state`. (The setup guide gets the exact ACL line in SU-256.)
+- [ ] A command sent from the panel (with the page in SU-255) comes back with its answer within 5 s, and the proxy's log shows "<staff name> (Staff Panel)".
+- [ ] A restart of Redis: the panel subscribes again and reads the key again, with no restart of the panel.
+
+## 2026-12-17: the ACCESS rules and routes (SU-254; D1067 to D1070, D1073, D1075)
+
+Built in panel 0.19.0 (not released). JUnit: `AccessDeskTest` 5 (each rank, two presses within 3 s by the same person for the same change, the alert pause started and ended only by this page, CHANGE END keeping the pause, nothing sent while the proxy is quiet and a missing answer said plainly), `AccessPanelTest` 2 (the routes by rank with 401 and 403, and the `access` event to open pages). Seen in `--demo` (0.19.0, a made-up proxy): `/api/access` read; maintenance on for 45 min with two presses and the tick, the alerts in MAINTENANCE; a player added; maintenance off and the alerts ON again. The page comes in SU-255, so these checks wait for it:
+
+- [ ] An Admin turns network maintenance on with the tick: the alerts go to MAINTENANCE and the WORLDS switch shows it; turning it off puts them back ON.
+- [ ] With alerts already PAUSED, the tick leaves them paused, and turning network maintenance off leaves them paused.
+- [ ] Network maintenance with a 30 min end: when the proxy ends it, the alerts come back ON within a minute.
+- [ ] A Moderator gets 403 for any change; an Admin gets 403 for the whitelist.
+- [ ] The panel's log has an "ACCESS: …" line for each command, with the proxy's answer.
+
+## 2026-12-17: the ACCESS page (SU-255; D1066, D1072, D1074 to D1077, set CI)
+
+Built in panel 0.19.0 (not released). JUnit: `AccessPanelTest` +1 (the script served, loaded by the page, no markup from the network, and the gold line in the alert bar). Seen in `--demo` (0.19.0, the made-up proxy), at 1400 px and 375 px: More › Access; TURN ON then SURE? TURN ON with 2 h and the tick (the gold line and the alerts' MAINTENANCE line "or when network maintenance ends", the 60 s countdown in both); CHANGE END to 30 min with two presses; the search ("Kes": a known player online, and "Add Kes as typed"), adding by the dropdown; REMOVE then SURE? REMOVE; the whitelist on with two presses (its gold line); TURN OFF with one press (the alerts back ON); the ACCESS › key opening the page from another tab; no sideways scrolling on a phone. The Moderator view and the proxy-not-reporting view were seen with the page's answer changed in the browser (the panel's own rules for them are in `AccessDeskTest`). Not seen: a real Moderator's login, and the time limit ending in the browser (tested in JUnit).
+
+- [ ] On the real network, with BSP-Velocity Additions 0.4.0: an Admin turns network maintenance on for 30 min with the tick. A player not on the allow list sees the proxy's warning and is disconnected after 60 s; a player on the list stays. The gold line shows on every tab, for a Moderator too.
+- [ ] TURN OFF: the gold line goes, the alerts are ON again, and the proxy's log names the staff member "(Staff Panel)".
+- [ ] An Owner turns the whitelist on; an Admin sees the whitelist card greyed.
+- [ ] Add a player who has never joined: "not joined yet" until their first join, then their UUID.
+- [ ] Stop the proxy: within 3 minutes the red line shows and the keys grey; start it: they come back without reloading the page.
+- [ ] On a phone: More › Access, and the gold line's ACCESS key.
+
+## 2026-12-17: the audit of ACCESS, and the release (SU-256; panel 0.19.0)
+
+Three independent reviews (the panel's side, the page, the docs against the code and BSP-Velocity Additions' own code); every confirmed finding fixed (the changelog lists them). JUnit: `AccessDeskTest` 9 (+4: an off whose answer was lost ends the pause with the next state; CHANGE END after an unanswered off, and after an unanswered on; two CHANGE ENDs at once; removing any name already listed (a safeguard), an undashed UUID refused) and `ProxyLinkTest` 11 (+2: the channel in order with the proxy's clock set back, an answer found in the key; every state told, only changes counted, the clip trimmed after the cut). Seen again in `--demo` at 1400 px: the add box 32 px; the arrow keys and Enter on the suggestions; SURE? at once after the first press; minutes typed with no focus event sending those minutes (45, not the chip's 120: the bug found while checking). Not tested on the network, as in the sections above; part 16 of the setup guide has the order.
+
+- [ ] The proxy's console during CHANGE END shows the off and the on, each as "<staff name> (Staff Panel)", and the alerts stay in MAINTENANCE throughout.
+- [ ] With the panel's state channel stopped for a moment (restart Redis), a command still gets its answer (from the key) or says it didn't answer; nothing is sent twice.
+
+## 2026-12-17: the second audit of ACCESS (panel 0.19.0)
+
+Four more independent reviews (the panel's side, security, the page, the docs); every confirmed finding fixed (the changelog lists them). JUnit: `AccessDeskTest` 13 (+4: the alert-pause link through a panel restart; it starts only from ON and ends only its own, never turning a pause into maintenance; Redis' own words for Admins and Owners only; an answer lost on the channel read from the key), `ProxyLinkTest` 12 (+1: the listener subscribing again after a drop; and changed: a late publish dropped while a clock set back is taken, nobody listening said at once, a player joining is not a change), `AccessPanelTest` 3 (the no-minutes refusal now tested while off). Seen in `--demo` at 1400 px: Enter adding "Kes" as typed with "Kestrel_88" suggested; the keyboard staying on TURN ON after the first press and the second press from it; CHANGE END opening with nothing chosen and its key disabled; the alerts' line "(Demo_Owner · ACCESS)". Not seen: a phone row with a 16-letter name (the CSS now wraps it), a screen reader.
+
+- [ ] Restart the panel while network maintenance is on with the alert pause: after the restart, TURN OFF on ACCESS puts the alerts back ON.
+- [ ] Restart Redis, then at once turn the whitelist on: "The proxy isn't listening on Redis" until the proxy has subscribed again, then it works.
+

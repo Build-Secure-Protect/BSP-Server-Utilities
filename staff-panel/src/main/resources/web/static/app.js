@@ -88,6 +88,10 @@ async function more(main) {
     const back = el("button", "btn sm ghost back", "‹ More"); back.type = "button"; back.addEventListener("click", () => { moreView = "home"; render(); });
     main.appendChild(back); PlayerMsg.view(main); return;
   }
+  if (moreView === "access") { // SU-255: network maintenance and the whitelist (VA-SU1)
+    const back = el("button", "btn sm ghost back", "‹ More"); back.type = "button"; back.addEventListener("click", () => { moreView = "home"; render(); });
+    main.appendChild(back); AccessView.view(main); return;
+  }
   if (moreView === "broadcast") {
     const back = el("button", "btn sm ghost back", "‹ More"); back.type = "button"; back.addEventListener("click", () => { moreView = "home"; render(); });
     main.appendChild(back); Announce.view(main, live, me); return;
@@ -115,6 +119,11 @@ async function more(main) {
     moreView = "broadcast"; render();
   });
   menu.appendChild(b);
+  const ac = el("button", "item menuitem"); ac.type = "button"; ac.dataset.keep = "more:access"; // ACCESS on computer and phone (D1066)
+  const acg = el("div", "grow"); acg.appendChild(el("div", "nm", "Access")); acg.appendChild(el("div", "sub", "Network maintenance, the whitelist and its allow list"));
+  ac.appendChild(acg); ac.appendChild(el("span", "mu", "›"));
+  ac.addEventListener("click", () => { moreView = "access"; render(); });
+  menu.appendChild(ac);
   const wd = el("button", "item menuitem phoneonly"); wd.type = "button"; wd.dataset.keep = "more:worlds"; // WORLDS on a phone (D765, R9)
   const wdg = el("div", "grow"); wdg.appendChild(el("div", "nm", "Worlds")); wdg.appendChild(el("div", "sub", "Every server's dimensions and its regions"));
   wd.appendChild(wdg); wd.appendChild(el("span", "mu", "›"));
@@ -410,7 +419,7 @@ function showLink(area, text, link) {
 
 async function render() {
   const main = $("main");
-  ChatView.unmount(main); StaffView.unmount(main); MapView.unmount(main); Totems.unmount(main); Worlds.unmount(main); ShopsTab.unmount(main); KitsTab.unmount(main); ArenasView.unmount(main); ModsTab.unmount(main); main.textContent = "";
+  ChatView.unmount(main); StaffView.unmount(main); MapView.unmount(main); Totems.unmount(main); Worlds.unmount(main); ShopsTab.unmount(main); KitsTab.unmount(main); ArenasView.unmount(main); ModsTab.unmount(main); AccessView.unmount(); main.textContent = "";
   main.classList.toggle("chatmain", tab === "Chat");
   main.classList.toggle("staffmain", tab === "Staff");
   main.classList.toggle("moremain", tab === "More" && moreView === "home"); // More's own page: its lists keep their height and the page scrolls (SU-233)
@@ -552,6 +561,8 @@ const App = {
     Players.view($("main"), live); Players.detail(live, true);
     give(h);
   },
+  /** The gold line's ACCESS key (D1075): More › Access, from any tab. */
+  openAccess() { tab = "More"; moreView = "access"; render(); },
   async refreshMore() {
     if (tab !== "More") return; // an answer arriving after staff moved to another tab draws nothing (audit)
     const g = ++moreGen, h = hold(), main = $("main");
@@ -608,6 +619,7 @@ function connect() {
   on("alerts", () => AlertsView.load()); // a server checked, out or back (SU-168)
   on("arenas", (e) => ArenasView.event(JSON.parse(e.data))); // a line of the arenas' live feed (D902)
   on("mods", () => ModsTab.changed()); // the batch, a step of a run (SU-251)
+  on("access", () => AccessView.changed()); // network maintenance, the whitelist or its list changed, or the proxy went quiet (SU-255)
   on("ended", () => { drop(es); location.href = "/login"; });
   // this staff member opened the panel on more pages than the limit: this, the oldest, stops until asked (audit)
   on("replaced", () => { drop(es); replaced(); });
@@ -625,7 +637,7 @@ setInterval(() => {
 // after a gap in the feed: the chat, the room and messages, tags, the lottery and notes read again
 function afterGap() {
   ChatView.resync(); StaffView.resync(); Tags.changed(); Lottery.resync(); Notes.reset(); MapView.mapsChanged(); Totems.resync(); PlayerMsg.resync();
-  AlertsView.load(); ArenasView.resync(); ModsTab.changed();
+  AlertsView.load(); ArenasView.resync(); ModsTab.changed(); AccessView.changed();
 }
 
 function replaced() {
@@ -705,5 +717,6 @@ async function whoAmI() {
   StaffView.start();
   PlayerMsg.start(); // the red count on More
   AlertsView.start(); // server alerts (SU-168)
+  AccessView.load(); // the gold line for network maintenance and the whitelist on every tab (SU-255)
   connect();
 })();

@@ -53,4 +53,16 @@ public final class PanelSigner {
             throw new IllegalStateException(e);
         }
     }
+
+    /** The Ed25519 signature of {@code data}, in URL-safe Base64 without padding (the proxy's commands, D1071). */
+    public String signBytes(byte[] data) {
+        try {
+            Signature s = Signature.getInstance("Ed25519");
+            s.initSign(key);
+            s.update(data);
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(s.sign());
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 }

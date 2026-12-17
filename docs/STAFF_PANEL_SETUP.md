@@ -82,7 +82,7 @@ You need these files. They are already built on your Mac:
 | `bsp-core-1.19.2.jar` (**not** the `-slim` one: it has no database driver) | `Github/BSP-Core/build/libs/` | every game server's `mods/`, and the modpack |
 | `bsp-inventorysync-0.8.1.jar` | `Github/BSP-InventorySync/build/libs/` | every game server's `mods/`, and the modpack |
 | `bsp-teleport-3.9.0.jar` | `Github/BSP-Teleport/build/libs/` | every game server's `mods/` |
-| `bsp-staff-panel-0.16.0.jar` | `Github/BSP-Server Utilities/staff-panel/build/libs/` | the panel's own server (part 6) |
+| `bsp-staff-panel-0.19.0.jar` (the panel's newest) | `Github/BSP-Server Utilities/staff-panel/build/libs/` | the panel's own server (part 6) |
 
 1. **The players' modpack.** A player can join only when their game's BSP-Server Utilities and BSP-Core speak the
    same network protocol as the server, exactly: BSP-Server Utilities 0.19.0 and newer speak protocol 11 (0.17.0 to 0.18.x: 10; 0.15.0 to 0.16.x: 9; 0.12.0 to 0.14.x: 8), BSP-Core
@@ -282,7 +282,7 @@ to make themselves Owner of the panel.
    - **Create Server**. Wait until its install finishes (the server page shows it).
    - **Subusers**: none on this server, ever. Whoever can read its files or console can read its keys. And no staff
      member is ever a Pterodactyl admin: every admin can read every server's files, this one's keys included.
-4. **Upload the jar.** The server's page (not the admin area) › **Files** › **Upload**: `bsp-staff-panel-0.16.0.jar`.
+4. **Upload the jar.** The server's page (not the admin area) › **Files** › **Upload**: `bsp-staff-panel-0.19.0.jar`.
    Then on the uploaded file, the **⋯** menu › **Rename** to `bsp-staff-panel.jar` (one fixed name, so a later
    update is only a new file with the same name).
 5. **First start.** **Console** › **Start**. It prints a few lines and stops by itself with
@@ -445,8 +445,12 @@ Cloudflare and passes the address's visitors to the panel. Nothing comes in thro
    - `Starting the panel on 0.0.0.0:8100 for https://staff.buildsecureprotect.com, ...`
    - `Cloudflare Access: 2 signing keys read.` (the number may differ)
    - `[panel] Redis 192.168.1.25:6379: listening on bsp_su:network:web`
+   - `[panel] Redis 192.168.1.25:6379: listening on bsp_velocity_additions:access_state` (from panel 0.19.0: the
+     ACCESS page, part 16; it shows whether or not the proxy has the feature on)
    - `BSP staff panel listening on 0.0.0.0:8100 for https://staff.buildsecureprotect.com`
    - `Type help for the console's commands.`
+   - a few seconds later: `[panel] the proxy is reporting its access state`, `... is not reporting ...` (normal
+     until part 16 is done), or `[panel] the proxy's state key could not be read: ...` (part 16, step 2)
 
    Three lines starting `SLF4J:` (`No SLF4J providers were found` ...) may come in between: a library the panel uses
    looking for a logger it does not need. They are harmless. Pterodactyl then says `Server marked as running`.
@@ -614,6 +618,68 @@ and **panel 0.18.0**.
    - A jar with no mod in it (a library) is refused too: SFTP.
    - A mod that is also in players' games is marked CLIENT: update the modpack, then **TRUST MY SETUP** in game.
 
+## 16. ACCESS: network maintenance and the whitelist (optional)
+On **More › Access** staff see, and Admins and Owners switch, the proxy's **network maintenance** (players not on the
+allow list and without bypass get a 60 s warning, then are disconnected, and cannot join until it ends) and the
+**network whitelist** (only the allow list and staff with bypass can join; players online stay), and the **allow
+list** both use. Only Owners switch the whitelist; Moderators see it all, greyed. While either is on, every staff
+member sees a gold line above every tab. It needs **BSP-Velocity Additions 0.4.0** on the proxy (it replaces the
+VelocityWhitelist plugin) and **panel 0.19.0**. Nothing changes on the game servers.
+
+1. **On the proxy**, as BSP-Velocity Additions' own `docs/ACCESS.md` says ("Moving over from VelocityWhitelist" and
+   "Redis for the Staff Panel"); in short:
+   - **Staff get in:** give your staff groups `bspva.access.bypass` in LuckPerms on the proxy (and
+     `bspva.access.admin` for `/maintenance` and `/netwhitelist`). Without bypass, a staff member not on the allow
+     list is warned and disconnected by maintenance like any player.
+   - **Switch it on:** `enabled = true` and `[redis] enabled = true` in `plugins/bsp_velocity_additions/access.toml`,
+     then **restart the proxy** (both are read only at start).
+   - **The same Redis, and a user that may use it:** with `access.toml` `[redis]` `redisHost` and `redisUser` empty,
+     the proxy takes the host and user of its Discord settings in `config.toml` (`[discord]`; the host's default is
+     `127.0.0.1`), and the password only from its `BSP_ACCESS_REDIS_PASSWORD` or else `BSP_REDIS_PASSWORD` variable.
+     It must reach the network's Redis (`192.168.1.25`), or the panel never hears it. The Discord bot's Redis user is
+     usually limited to its own channel (`bsp_core:discord`): then set `[redis]` `redisHost` and `redisUser` to a
+     user that may use
+     `&bsp_velocity_additions:access &bsp_velocity_additions:access_state ~bsp_velocity_additions:access_state +subscribe +publish +set +ping`,
+     with its password in `BSP_ACCESS_REDIS_PASSWORD` on the proxy's server. The proxy's console should show
+     `Access: Staff Panel link on Redis 192.168.1.25:6379, ...` with no `NOPERM` or `WRONGPASS` line after it.
+   - **Remove VelocityWhitelist** once it works (delete its jar, restart), or both refuse joins.
+
+   Within about a minute of the proxy starting, the panel's console says `[panel] the proxy is reporting its access
+   state`.
+2. **On the panel**: nothing to set. It uses the Redis login of part 7 (`redis.username` empty: Redis' default user,
+   which normally may use every channel and key). If your Redis has its own ACL users and the panel logs in as one, that user
+   also needs, in `users.acl` or `ACL SETUSER`:
+   `&bsp_velocity_additions:access_state &bsp_velocity_additions:access ~bsp_velocity_additions:access_state +subscribe +publish +get`
+   (leave out the `&…` parts if the user already has `&*`, and the `~…` part if it has `~*`: Redis refuses a pattern
+   after `*`). After `ACL SETUSER`, run `ACL SAVE` (or `CONFIG REWRITE` if your users are in `redis.conf`), or it is
+   lost at Redis' next restart; after editing `users.acl`, run `ACL LOAD` to apply it now. Without them the console says which: `the Redis user needs the channel:
+   &bsp_velocity_additions:access_state`, or `the Redis user needs to read the key bsp_velocity_additions:access_state`;
+   a missing PUBLISH shows on the page instead, as "Redis did not take the command (… NOPERM …)".
+3. **The panel's signature (read this).** Every command the panel sends the proxy is signed with the panel's
+   `signingKey`; the proxy can check it with `panelKey`, the public key the game servers have. BSP-Velocity
+   Additions 0.4.0 does **not check it yet**
+   (asked as request SU-VA4): until it does, anyone who can publish on the network's Redis, which every game server's
+   files can, could switch maintenance or add themselves to the allow list, or show staff a false state. Keeping
+   Redis on the home network does not stop that (the game servers are on it). Until the proxy checks the signature,
+   one of:
+   - **leave `[redis] enabled = false`** in the proxy's `access.toml` (ACCESS then says the proxy isn't reporting,
+     and `/maintenance` and `/netwhitelist` still work on the proxy's console), or
+   - **give each its own Redis user** (Redis ACLs): the proxy one with the line in step 1, the panel one with the line
+     in step 2, and the game servers one that may not use `bsp_velocity_additions:*` (no `&bsp_velocity_additions:*`,
+     no `~bsp_velocity_additions:*`), then turn the shared default user off. This is the stronger setup, and it also
+     protects the panel's own state channel.
+   - or **switch it on and accept the risk** until then (the choice made for this network, D1078): step 1 as it is,
+     on the shared login. Anyone with the Redis password could then switch maintenance, change the allow list, or
+     show staff a false state on ACCESS; the proxy's console logs every change it makes, with the name the command gave (which a forged command can make up).
+
+   When a BSP-Velocity Additions version says it checks the panel's signature, copy `panelKey` from
+   `panel.properties` into its `access.toml` as it says, and restart the proxy.
+4. **Check it**: **More › Access** shows `Proxy reporting · N online · 0 locked out`. Then, at a quiet time, as an
+   Admin: maintenance for 30 min with "Also pause server alerts" ticked, **TURN ON**, then **SURE? TURN ON** within
+   3 seconds. The gold line shows on every tab; a player not on the allow list sees the proxy's warning and is
+   disconnected after 60 seconds; the alerts on WORLDS say MAINTENANCE. **TURN OFF**: the line goes and the alerts are
+   on again. [TESTING.md](TESTING.md), the sections "2026-12-17: the ACCESS ..." (SU-253 to SU-255), has every check.
+
 ## When something does not work
 | What you see | Why, and what to do |
 |---|---|
@@ -631,6 +697,12 @@ and **panel 0.18.0**.
 | Cloudflare's page "Bad gateway" (502) | cloudflared cannot reach the panel: the panel is stopped, or the route is not `http://172.18.0.1:8100` (part 9, step 4). On `.25`, `curl -sI http://172.18.0.1:8100` must answer `HTTP/1.1 403` (the panel refusing a visitor without Cloudflare); `Connection refused` means the panel is not there; `sudo journalctl -u cloudflared -n 50` shows the address cloudflared tried |
 | "Access denied" from Cloudflare, or no code arrives | the email is not in the policy, or One-time PIN is not added or not ticked on the application (part 8) |
 | The panel answers "Open this panel through its address, signed in to Cloudflare." | `cloudflare.teamDomain` or `cloudflare.aud` is not this application's; the panel's console says which once a minute; fix `panel.properties` and restart the panel |
+| More › Access: "The proxy isn't reporting" | BSP-Velocity Additions 0.4.0 is not on the proxy, `access.toml` has `enabled` or `[redis] enabled` off, the proxy is stopped, it uses another Redis, or its Redis user may not use the access channels (its console shows `NOPERM`) (part 16, step 1). The panel's console says once when it starts or stops hearing it |
+| The panel's console: `the Redis user needs the channel: &bsp_velocity_additions:access_state`, or `needs to read the key bsp_velocity_additions:access_state` | the panel logs in as a Redis ACL user without them: part 16, step 2 |
+| More › Access: "The proxy didn't answer within 5 s" | the proxy is busy or its Redis link dropped. It may still have done it: the page shows what it reports next. Try again in a moment; the proxy's console says what it did, as "<staff name> (Staff Panel)". Once the proxy checks the panel's signature (part 16, step 3), a wrong `panelKey` in its `access.toml`, or a clock more than a minute off, also looks like this: it refuses without answering |
+| More › Access: "Redis did not take the command (… NOPERM …)" | the panel's Redis ACL user may not publish on `bsp_velocity_additions:access`: part 16, step 2 |
+| More › Access: a red line starting `[Access]` | the proxy's own refusal, in its words (for example "<name> is already on the allow list.", or "<name> is not on the allow list."): nothing changed |
+| The alerts' MAINTENANCE line ends "(<name> · ACCESS)" | network maintenance started it with "Also pause server alerts": it ends when the proxy reports network maintenance off, even across a panel restart. Pressing **ALERTS ON** ends it sooner; switching it by hand afterwards makes it yours (ACCESS no longer ends it) |
 | The panel opens but no servers show | a game server's `webPanel.enabled` is off, its `actionKey` differs (the panel's console names a server whose snapshots are not signed with its key), or Redis is not connected (`status` in the panel's console) |
 | An action answers "<server> cannot answer the panel: its Redis is not connected" | that game server's Redis (its `su status`); nothing was sent |
 | An action answers "No answer from <server> in 6 seconds" | that server did not hear the panel or its answer was lost; it may still have happened (check the LOG tab in game). An action that reaches a server after the panel stopped waiting is refused there |
@@ -666,7 +738,8 @@ and **panel 0.18.0**.
 - **A key leaked** (a file shared, a screenshot):
   - `signingKey` (the serious one: it can order actions): in `panel.properties` empty both `signingKey=` and
     `panelKey=`, **Restart** the panel (it writes a new pair and says so), then put the new `panelKey` on every game
-    server (part 7, step 3). Each server refuses the old signature the moment it has the new key.
+    server (part 7, step 3). Each server refuses the old signature the moment it has the new key. If the proxy
+    checks the panel's signature (part 16, step 3), put the new `panelKey` in its `access.toml` too.
   - `actionKey` (it can only make the panel show made-up things): empty `actionKey=`, restart the panel (it writes a
     new one), put it on every game server.
   - The tunnel's token: part 9, step 2.
@@ -751,6 +824,9 @@ and **panel 0.18.0**.
   modpack for it, the protocol is still 16, but put the jar in the modpack when convenient: it adds the Action Log kind
   Mods to the in-game Logs tab). Then update the panel as above. Without part 15 the MODS tab only says what is missing;
   everything else works as before.
+- **Updating to panel 0.19.0 (ACCESS; the panel's 0.19.0, not BSP-Server Utilities' 0.19.0 above).** Only the panel changes; BSP-Server Utilities stays 0.34.0 and the game
+  servers need nothing. Update the panel as above. Without BSP-Velocity Additions 0.4.0 reporting, More › Access
+  says the proxy isn't reporting and everything else works as before. Part 16 has the rest.
 - **Times without alert emails.** On WORLDS, Admins and Owners add RESTART WINDOWS (for the scheduled restarts: the
   servers, the days, from and to in UK time), switch to MAINTENANCE (no alerts for 6 hours, then on again by itself
   with an email) or PAUSED (no alerts until someone presses RESUME ALERTS; asks first; emails when paused and resumed).

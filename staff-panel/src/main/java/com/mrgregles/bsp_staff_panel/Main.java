@@ -53,6 +53,7 @@ public final class Main {
         byte[] seenKey = null; // where offline players were last seen: only rows the game servers signed (SU-115); none in the demo
         String actionKey, mapRoot;
         java.util.function.Supplier<String> redisState = () -> "Redis: not used (demo)";
+        com.mrgregles.bsp_staff_panel.access.ProxyLink proxyLink = null; // network maintenance and the whitelist (VA-SU1, SU-253)
         if (demo) {
             mapRoot = args.length > 2 ? args[2] : ""; // --demo <port> <BlueMap web folder>: a real map beside the made-up players
             store = new MemoryStore();
@@ -92,6 +93,11 @@ public final class Main {
                 stopChat.run();
             };
             actionKey = "(demo)";
+            com.mrgregles.bsp_staff_panel.access.FakeProxy demoProxy = new com.mrgregles.bsp_staff_panel.access.FakeProxy(System::currentTimeMillis, true);
+            proxyLink = new com.mrgregles.bsp_staff_panel.access.ProxyLink(demoProxy, demoProxy, null, System::currentTimeMillis,
+                    com.mrgregles.bsp_staff_panel.access.ProxyLink.ANSWER_MS); // a made-up proxy for ACCESS (SU-254)
+            demoProxy.publishTo(proxyLink::onStateMessage);
+            proxyLink.refresh();
         } else {
             PanelConfig c;
             try {
@@ -176,6 +182,17 @@ public final class Main {
                     }).start();
             listening.set(redis);
             redisState = redis::status;
+            // BSP-Velocity Additions' network maintenance and whitelist (VA-SU1, SU-253): its state on a second subscription and its key
+            com.mrgregles.bsp_staff_panel.access.ProxyLink proxy = new com.mrgregles.bsp_staff_panel.access.ProxyLink(sender::publish, sender::get,
+                    new com.mrgregles.bsp_staff_panel.crypto.PanelSigner(c.signingKey()), System::currentTimeMillis, com.mrgregles.bsp_staff_panel.access.ProxyLink.ANSWER_MS);
+            ScheduledExecutorService proxyKeys = Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "panel-proxy-key");
+                t.setDaemon(true);
+                return t;
+            }); // the key is read here, never on the listener's thread (answers wait behind it) nor the table's (audit)
+            RedisListener proxyListener = new RedisListener(c.redisHost(), c.redisPort(), c.redisUser(), c.redisPassword(),
+                    com.mrgregles.bsp_staff_panel.access.ProxyLink.STATE, proxy::onStateMessage).onSubscribed(() -> proxyKeys.execute(proxy::refresh)).start();
+            proxyLink = proxy;
             ScheduledExecutorService poll = Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "panel-table");
                 t.setDaemon(true);
@@ -196,8 +213,19 @@ public final class Main {
                     }
                 }
             }, 0, 5, TimeUnit.SECONDS);
+            java.util.concurrent.atomic.AtomicReference<String> lastProxySaid = new java.util.concurrent.atomic.AtomicReference<>("");
+            proxyKeys.scheduleWithFixedDelay(() -> { // the key once a minute: the proxy writes it at least that often (VA-SU1)
+                proxy.refresh();
+                String said = !proxy.lastError().isEmpty() ? "the proxy's state key could not be read: " + proxy.lastError()
+                        : proxy.reporting() ? "the proxy is reporting its access state" : "the proxy is not reporting its access state";
+                if (!said.equals(lastProxySaid.getAndSet(said))) {
+                    System.out.println("[panel] " + said); // once a change, not every minute
+                }
+            }, 2, 60, TimeUnit.SECONDS);
             stopFeed = () -> {
                 redis.close();
+                proxyListener.close();
+                proxyKeys.shutdownNow();
                 poll.shutdownNow();
             };
         }
@@ -294,7 +322,9 @@ public final class Main {
                 .withAlerts(alerts).withArenas(arenas).withRaidKits(new com.mrgregles.bsp_staff_panel.arenas.RaidKitDesk(feed, () -> marketActions, System::currentTimeMillis))
                 .withTotems(totems).withPlayerTalk(playerTalk)
                 .withOffline(new com.mrgregles.bsp_staff_panel.players.OfflineDesk(store, feed, System::currentTimeMillis, seenKey))
-                .withMods(modStage).withModsCheck(modsCheck).withModsPlanner(modsPlanner).withModsApply(modsApply).start();
+                .withMods(modStage).withModsCheck(modsCheck).withModsPlanner(modsPlanner).withModsApply(modsApply)
+                .withAccess(proxyLink == null ? null : new com.mrgregles.bsp_staff_panel.access.AccessDesk(proxyLink, alerts::quiet, store, System::currentTimeMillis)) // SU-254
+                .start();
         if (!mapRoot.isEmpty() && !java.nio.file.Files.isRegularFile(Path.of(mapRoot, "index.html"))) {
             System.out.println("The map's folder " + mapRoot + " holds no index.html yet: BlueMap writes it on its first start (or check the mount).");
         }
