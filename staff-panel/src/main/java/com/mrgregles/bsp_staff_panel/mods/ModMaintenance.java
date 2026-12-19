@@ -29,6 +29,17 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class ModMaintenance {
     public static final long COUNTDOWN_MS = 60_000L, STOP_WAIT_MS = 5 * 60_000L, KILL_WAIT_MS = 60_000L, LIVE_WAIT_MS = 15 * 60_000L, POLL_MS = 3_000L;
+    /** Pterodactyl keeps a server's state this long (its resources answer is cached 20 s): OFFLINE must hold past it (audit). */
+    public static final long STATE_CACHE_MS = 21_000L;
+    /** How many times a start is sent before the server is left for a person to start. */
+    public static final int START_TRIES = 5;
+    private volatile long stateCacheMs = STATE_CACHE_MS;
+
+    /** Tests that are not about the state cache run without it (one dedicated test keeps it). */
+    ModMaintenance stateCache(long ms) {
+        stateCacheMs = ms;
+        return this;
+    }
     public static final int[] MARKS = {60, 30, 5, 4, 3, 2, 1};
 
     /** Sends an action to game servers: per server, null when it answered yes, else why not (no answer included). */
@@ -53,6 +64,12 @@ public final class ModMaintenance {
         volatile String phase; // read by json() without the clock's lock (SU-252)
         volatile long deadline;
         long startAt, lastPoll;
+        /** When OFFLINE was first read in an unbroken run (0: not since the last other reading). */
+        long firstOffline;
+        /** An "off" server read as not off during the countdown: someone started it. */
+        boolean seenOn;
+        int startTries;
+        long nextStart;
 
         Srv(JsonObject j, JsonObject journal) {
             this.j = j;
@@ -230,6 +247,24 @@ public final class ModMaintenance {
             save(r);
         }
         boolean changed = false;
+        for (Srv s : r.servers) { // a server that was off is watched through the countdown: started by someone, its files wait (audit)
+            if ("off".equals(s.phase) && !r.filesGate && now - s.lastPoll >= POLL_MS) {
+                s.lastPoll = now;
+                try {
+                    Ptero.State st = apply.ptero().state(s.sid);
+                    if (st == Ptero.State.OFFLINE) {
+                        if (s.firstOffline == 0) {
+                            s.firstOffline = now;
+                        }
+                    } else if (st != Ptero.State.UNKNOWN) {
+                        s.firstOffline = 0;
+                        s.seenOn = true;
+                    }
+                } catch (Ptero.Failed f) {
+                    // the next poll
+                }
+            }
+        }
         for (Srv s : r.servers) {
             if ("stopping".equals(s.phase) && now - s.lastPoll >= POLL_MS) {
                 s.lastPoll = now;
@@ -249,7 +284,13 @@ public final class ModMaintenance {
                 } catch (Ptero.Failed f) {
                     st = Ptero.State.UNKNOWN;
                 }
-                if (st == Ptero.State.OFFLINE) {
+                if (st == Ptero.State.OFFLINE && s.firstOffline == 0) {
+                    s.firstOffline = now; // Pterodactyl keeps a server's state 20 s: a stale "offline" must not open its files (audit)
+                }
+                if (st != Ptero.State.OFFLINE) {
+                    s.firstOffline = 0;
+                }
+                if (st == Ptero.State.OFFLINE && now - s.firstOffline >= stateCacheMs) {
                     phase(s, "stopped");
                     line(r, s, "stopped");
                     changed = true;
@@ -269,7 +310,8 @@ public final class ModMaintenance {
             for (Srv s : r.servers) {
                 if (("stopped".equals(s.phase) || "off".equals(s.phase)) && !s.filesQueued) {
                     s.filesQueued = true;
-                    if ("off".equals(s.phase) && !"maintenance".equals(r.kind) && !offNow(s)) { // started by someone during the countdown (SU-252)
+                    if ("off".equals(s.phase) && !"maintenance".equals(r.kind)
+                            && (s.seenOn || s.firstOffline == 0 || now - s.firstOffline < stateCacheMs || !offNow(s))) { // started by someone during the countdown (SU-252, audit)
                         put(s, "status", "not_started");
                         phase(s, "off_kept");
                         alerts.resume(s.bsp);
@@ -294,8 +336,10 @@ public final class ModMaintenance {
         for (Srv s : r.servers) {
             switch (s.phase) {
                 case "ready" -> {
-                    start(r, s, now);
-                    changed = true;
+                    if (now >= s.nextStart) {
+                        start(r, s, now);
+                        changed = true;
+                    }
                 }
                 case "starting" -> {
                     Long h = heard.get(s.bsp.toLowerCase(Locale.ROOT));
@@ -365,10 +409,16 @@ public final class ModMaintenance {
             s.startAt = now;
             s.deadline = now + LIVE_WAIT_MS;
             line(r, s, "start sent (Pterodactyl's start)");
-        } catch (Ptero.Failed f) {
+        } catch (Ptero.Failed f) { // a start is safe to send again (Wings ignores it for a running server): tried again before giving up (audit)
+            s.startTries++;
+            if (s.startTries < START_TRIES) {
+                s.nextStart = now + POLL_MS * s.startTries;
+                line(r, s, "the start could not be sent (" + f.getMessage() + "): trying again");
+                return;
+            }
             phase(s, "start_failed");
             alerts.resume(s.bsp);
-            line(r, s, "the start could not be sent (" + f.getMessage() + "): alerts back on; start it on Pterodactyl");
+            line(r, s, "the start could not be sent after " + START_TRIES + " tries (" + f.getMessage() + "): alerts back on; start it on Pterodactyl");
         }
     }
 

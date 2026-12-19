@@ -210,7 +210,7 @@ class PteroClientTest {
         assertEquals("{\"root\":\"/\",\"files\":[{\"from\":\"mods/create-1.20.1-0.5.1.f.jar\",\"to\":\"mods-old/2026-12-17/create-1.20.1-0.5.1.f.jar\"}]}", r.text());
         assertEquals("application/json", r.type());
         client().createFolder("1a2b3c4d", "/mods-old/2026-12-17-2");
-        assertEquals("{\"root\":\"/\",\"name\":\"mods-old/2026-12-17-2\"}", last().text());
+        assertEquals("{\"root\":\"/mods-old\",\"name\":\"2026-12-17-2\"}", last().text(), "one level, in its parent (SU-257)");
         client().power("1a2b3c4d", "stop");
         assertEquals("stop", json(last()).get("signal").getAsString());
         client().command("1a2b3c4d", "say Maintenance in 60 s");

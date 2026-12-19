@@ -1,5 +1,34 @@
 # BSP staff web panel: changelog
 
+## [0.19.1] - 2026-12-19
+
+The MODS tab on servers that never had an update (SU-257). Found on the network: every server was left out of the plan with "Its /mods could not be listed: Pterodactyl answered 500 … There was an error while communicating with the machine running this server".
+
+### Fixed
+- **A server with no `mods-old` or `mods-new` folder yet** (every server before its first update) was left out of the plan, so no + ADD and nothing to apply. The panel listed those folders to choose a free name for the day's backup folder and took "not found" to be a 404, but the network's Wings answers a missing folder with **500** (its log: `openat2 mods-old: file does not exist`). Now a folder is listed only once its parent shows it exists, from the server's main folder down, so a missing one is empty however Wings answers. The same for UNDO's check of what it puts back.
+- **Folders are made one level at a time, in their parent** (`mods-old`, then `mods-old/<date>`; the request now names the parent as its root): the panel never relies on Wings making parents. A folder whose create answered an error but which is there afterwards counts as made.
+- **The tile names the folder that failed:** "Its /mods could not be listed" only for `/mods`; "Its /mods-old or /mods-new could not be listed" for those.
+- **When no server can be planned**, the plan says "No server could be planned: each one's tile says why." instead of "Nothing to change: the batch's mods are on no server yet (+ ADD puts one on)."
+- The stand-in Pterodactyl (tests and `--demo`) answers a missing folder with 500 as the network's Wings does, answers a move whose jar is missing with success as Wings does, and makes one folder level at a time (stricter than Wings), so every MODS test runs against that.
+
+### Fixed after an audit of the whole MODS path against Pterodactyl's and Wings' own code (Wings 1.13.4 or 1.13.5 on the nodes, Pterodactyl 1.15.1)
+- **Plans are quicker:** each server is asked on its own thread (four at a time), its main folder is listed once, and the list of servers is kept 10 s. One after another through Cloudflare a plan took 10 to 20 s, past the page's 20 s limit. A server whose part takes over 45 s is left out with that reason instead of holding the plan.
+- **Pterodactyl's request limit** (256 a minute per user by default) is kept under: requests are paced (a burst of 60, then 200 a minute), so a long APPLY slows down instead of meeting 429s halfway.
+- **The authenticator code is checked first** on SURE? APPLY and SURE? UNDO, before the plan is read again: a code read late in its 30 s no longer expires while a plan runs, nor counts as a wrong code.
+- **A passing error no longer stops a batch:** after a timeout, a 429 or a 5xx a step is tried again (after 1 s, then 3 s): a folder, an upload into the batch's own folder, and a move whose jar is still where it was are safe to repeat. Putting a server back is tried again the same way.
+- **What is where is checked after a server's moves:** Wings answers a move whose jar is missing with success, so each moved jar must be at its new place and gone from its old one; if not, the server is put back and the batch says which jar.
+- **START is tried again** (up to 5 times, 3 s apart, then "start it on Pterodactyl"), as STOP already was: one failed call no longer leaves a server offline.
+- **Offline must hold past Pterodactyl's 20 s state cache** (21 s of offline readings) before a server's files change, and a server that was off is watched through the countdown: a stale "offline" from the cache, or a restart passing through offline, never opens /mods while Forge may be starting.
+- **A server starting or stopping is left out of the plan** ("It is starting right now: plan again once it is running or off").
+- **Jars the panel put in /mods are known** to the next plan without downloading them (until a server restarts, its mod list still names the old jar: the next plan read every new jar again, and past 30 refused).
+- **A download that stalls** (no byte for 60 s) is cut, so a plan never hangs on a dropped link.
+- **Left-out servers are said:** the plan's summary counts BSP servers left out ("… will not change: see their tiles"), so APPLY to six of seven is never silent. The reason on a left-out tile is shown at full strength and long texts wrap inside the tile.
+- **"Nothing to change"** says "+ ADD puts one on" only when there is an + ADD; otherwise "the batch's jars are already in place".
+- **CLIENT or "?":** when the trusted setup cannot be read, or no network-wide TRUST MY SETUP was ever taken, each jar shows "?" (the reason on hover and in the jar's panel), never "server"; the console says why once. One odd entry in the setup no longer empties the list.
+- **A plan that could not be made** shows its message, never an empty plan.
+- **A link** to a folder or a jar is matched by name; a bad path is refused before anything is sent.
+- **The newer `serv_…` server ids** Pterodactyl can be set to give are accepted, so such servers are not silently skipped.
+
 ## [0.19.0] - 2026-12-17
 
 The ACCESS page (SU-253 to SU-256; VA-SU1, D1066 to D1077, set CI): network maintenance, the network whitelist and its allow list from BSP-Velocity Additions 0.4.0, on More › Access, with a gold line above every tab while either is on. Only the panel changes: BSP-Server Utilities stays 0.34.0, and the game servers need nothing. Setup: `docs/STAFF_PANEL_SETUP.md` part 16.

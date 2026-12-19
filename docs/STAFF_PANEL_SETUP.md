@@ -65,6 +65,7 @@ servers before you start** (the right-hand column says where), and use the live 
 | Redis | `192.168.1.25`, port `6379`, no TLS; its password is in every game server's `config/bsp_core-network.toml`, `[redis]` `password` | the same file, `[redis]` |
 | Redis channel | `network` | a game server's world folder › `serverconfig/bsp_server_utilities-server.toml`, `[storage.redis]` `channel` (not BSP-Core's `bsp_core` channel); `su status` in part 3 shows `channel bsp_su:<this>` |
 | The panel's address | `https://staff.buildsecureprotect.com` | your choice |
+| Pterodactyl's address (the MODS tab's `PTERO_URL`, part 15) | `https://panel.buildsecureprotect.com` (through Cloudflare, no Cloudflare login on it; `.25` does not serve it on `http://` or `https://192.168.1.25`) | the address you open Pterodactyl at; part 15, step 7's `curl` must answer `401` |
 | The panel's port on the machine | `8100`, on pterodactyl0's address (normally `172.18.0.1`; part 6, step 2 checks it) | part 5, step 3 |
 | Server names | `BSP-Spawn`, `BSP-SafeRoom`, `BSP-Sanctuary`, `BSP-Frostwarf`, `BSP-Boulderbrook`, `BSP-Moongrove`, `BSP-Stormfall` | the proxy's `velocity.toml`, `[servers]`; each must equal BSP-Core's `serverId` on that server (part 3, step 4) |
 
@@ -596,11 +597,13 @@ and **panel 0.18.0**.
    Neither is editable by users: the panel sends the key only to `PTERO_URL`, so whoever could change that address
    could take the key.
 7. **Fill them in.** Admin area › **Servers** › BSP-Staff-Panel › **Startup**:
-   - `PTERO_URL`: the address you open Pterodactyl at **from home**, `http://` or `https://` and the machine (and a
-     port if it has one), nothing after it: for example `http://192.168.1.25`. Never an address behind Cloudflare
-     Access (the panel cannot pass its login page). To check it from `.25`:
-     `curl -s -o /dev/null -w '%{http_code}\n' -H 'Accept: application/json' <that address>/api/client` answers
-     `401` (Pterodactyl asking for a key).
+   - `PTERO_URL`: the address Pterodactyl answers at, `http://` or `https://` and the machine (and a port if it has
+     one), nothing after it. On this network that is `https://panel.buildsecureprotect.com` (see **Your network's
+     values**); a home-network address such as `http://192.168.1.25` only if Pterodactyl's web server answers there.
+     Never an address behind Cloudflare Access (the panel cannot pass its login page), and never an `https://` address
+     whose certificate does not match its name (an IP with the domain's certificate is refused). To check it from
+     `.25`: `curl -s -o /dev/null -w '%{http_code}\n' -H 'Accept: application/json' <that address>/api/client`
+     answers `401` (Pterodactyl asking for a key); `000` means nothing answers there.
    - `PTERO_DEPLOY_KEY`: the key from step 5 (paste it; never retype it).
 
    **Save Modifications**, then **Restart** BSP-Staff-Panel. Its console says
@@ -715,6 +718,7 @@ VelocityWhitelist plugin) and **panel 0.19.0**. Nothing changes on the game serv
 | An emoji is missing from the Action Log | part 5, step 5 |
 | MODS › CHECK: "The MODS tab cannot reach Pterodactyl: PTERO_URL is empty" (or `PTERO_DEPLOY_KEY`) | part 15, steps 6 and 7; restart the panel after saving |
 | MODS › CHECK: "Pterodactyl refused bsp-deployer's key (401)" or `(403)` | the key was typed wrong, deleted, or has Allowed IPs that leave the panel out: make a new one (part 15, step 5) and paste it into `PTERO_DEPLOY_KEY` |
+| MODS: every tile says "Its /mods could not be listed: Pterodactyl answered 500 … error while communicating with the machine running this server" | panel 0.19.0 on a server that never had an update (no `mods-old` folder yet; Wings answers 500 for it): update the panel to 0.19.1, or make empty `mods-old` and `mods-new` folders in each game server's main folder (Pterodactyl › Files › Create Directory) |
 | MODS › CHECK: "Pterodactyl could not be asked: ..." | the panel's container cannot reach `PTERO_URL`: an address behind Cloudflare Access, an `https://` address whose certificate is self-signed (use the `http://` home-network address), or the wrong port. The `curl` in part 15, step 7 must answer `401` |
 | MODS › CHECK: "The game servers' mod lists could not be read (... command denied ...)" | the `bsp_su_web_mods` grant (part 15, step 1) |
 | MODS: no CLIENT mark on a mod that is in TRUST MY SETUP | the `bsp_su_check_setup` grant (part 15, step 1) |

@@ -207,6 +207,12 @@ public final class ModApply {
         if (stage.uploadingNow()) {
             return refused("A jar is still uploading: wait for it, then APPLY."); // it would be cleared with the batch unapplied (SU-252)
         }
+        if (second) { // the code is checked before planning again: a plan through Cloudflare takes seconds, and a code read late expires (audit)
+            JsonObject answer = press(me, "apply", planId + "|" + mode, true, code, codes, pressedAt); // the mode is part of what was approved
+            if (answer != null) {
+                return answer;
+            }
+        }
         ModPlan plan = planner.plan(adds);
         if (!plan.ok()) {
             return refused(plan.message());
@@ -214,9 +220,8 @@ public final class ModApply {
         if (!plan.id().equals(planId)) {
             return refused("The plan changed since you saw it: look at it again before applying.");
         }
-        JsonObject answer = press(me, "apply", planId + "|" + mode, second, code, codes, pressedAt); // the mode is part of what was approved
-        if (answer != null) {
-            return answer;
+        if (!second) {
+            return press(me, "apply", planId + "|" + mode, false, code, codes, pressedAt);
         }
         if (!running.compareAndSet(0, -1)) {
             return refused("A batch is running: wait for it to finish.");
@@ -383,14 +388,7 @@ public final class ModApply {
         try {
             for (JsonElement st : s.getAsJsonArray("steps")) {
                 at = st.getAsJsonObject();
-                try {
-                    exec(sid, at);
-                } catch (Ptero.Failed | RuntimeException f) {
-                    if (!happened(sid, at)) {
-                        throw f;
-                    }
-                    // an answer lost after the move was made (a timeout, a proxy's 5xx): it counts as done (SU-252)
-                }
+                step(sid, at);
                 synchronized (journal) {
                     at.addProperty("done", true);
                     at.addProperty("at", clock.getAsLong());
@@ -402,6 +400,10 @@ public final class ModApply {
                 }
                 save(id, "running", journal);
                 changed();
+            }
+            verify(sid, doneSteps); // Wings answers a move whose jar is missing with success: what is where is checked (audit)
+            if ("apply".equals(kind)) {
+                remember(sid, doneSteps);
             }
             JsonArray after = null;
             if ("apply".equals(kind)) {
@@ -478,7 +480,7 @@ public final class ModApply {
     private void exec(String sid, JsonObject step) throws Ptero.Failed {
         String to = step.get("to").getAsString();
         switch (step.get("kind").getAsString()) {
-            case "folder" -> ptero.createFolder(sid, to);
+            case "folder" -> ptero.ensureFolder(sid, to); // parents first, one level at a time (SU-257)
             case "upload" -> {
                 Path f = stage.file(step.get("staged").getAsString());
                 if (f == null) {
@@ -499,6 +501,102 @@ public final class ModApply {
             }
             case "move" -> ptero.rename(sid, step.get("from").getAsString(), to);
             default -> throw new Ptero.Failed(0, "Refused: an unknown step " + step.get("kind").getAsString() + ".");
+        }
+    }
+
+    /** The waits between tries of a step after a passing error (a timeout, 429, a 5xx): then it fails. */
+    static final long[] RETRY_MS = {1_000L, 3_000L};
+    private java.util.function.LongConsumer pause = ms -> {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    };
+
+    /** Tests wait no time between tries. */
+    void pauseWith(java.util.function.LongConsumer p) {
+        pause = p;
+    }
+
+    private static boolean passing(Ptero.Failed f) {
+        return f.status() == 0 || f.status() == 429 || f.status() >= 500;
+    }
+
+    /**
+     * One step, done: a move whose answer was lost but which was made counts as done (SU-252); after a passing error a
+     * step is tried again (a folder, an upload into the batch's own folder, and a move whose jar is still where it was
+     * are safe to repeat), at most {@link #RETRY_MS} more times (audit: one passing 5xx no longer stops the batch).
+     */
+    private void step(String sid, JsonObject at) throws Ptero.Failed {
+        for (int i = 0; ; i++) {
+            try {
+                exec(sid, at);
+                return;
+            } catch (Ptero.Failed f) {
+                if (happened(sid, at)) {
+                    return;
+                }
+                if (!passing(f) || i >= RETRY_MS.length || ("move".equals(str(at, "kind")) && !presentQuietly(sid, str(at, "from")))) {
+                    throw f;
+                }
+                pause.accept(RETRY_MS[i]);
+            } catch (RuntimeException r) {
+                if (happened(sid, at)) {
+                    return;
+                }
+                throw r;
+            }
+        }
+    }
+
+    private boolean presentQuietly(String sid, String path) {
+        try {
+            return present(sid, path);
+        } catch (Ptero.Failed | RuntimeException unknown) {
+            return false;
+        }
+    }
+
+    /** After a server's steps: every jar moved is at its {@code to} and gone from its {@code from}, else the server is put back. */
+    private void verify(String sid, List<JsonObject> doneSteps) throws Ptero.Failed {
+        Map<String, Set<String>> listed = new LinkedHashMap<>();
+        for (JsonObject st : doneSteps) {
+            if (!"move".equals(str(st, "kind"))) {
+                continue;
+            }
+            String from = str(st, "from"), to = str(st, "to");
+            if (!in(sid, to, listed)) {
+                throw new Ptero.Failed(0, name(to) + " is not in " + to.substring(0, to.lastIndexOf('/')) + " after it was moved there (Wings answered as if it was)");
+            }
+            if (in(sid, from, listed) && !from.equals(to)) {
+                throw new Ptero.Failed(0, name(from) + " is still in " + from.substring(0, from.lastIndexOf('/')) + " after it was moved out");
+            }
+        }
+    }
+
+    private boolean in(String sid, String path, Map<String, Set<String>> listed) throws Ptero.Failed {
+        String dir = path.substring(0, path.lastIndexOf('/'));
+        Set<String> names = listed.get(dir);
+        if (names == null) {
+            names = new java.util.HashSet<>();
+            for (Ptero.Entry e : ptero.listIfThere(sid, dir.isEmpty() ? "/" : dir)) {
+                names.add(e.name());
+            }
+            listed.put(dir, names);
+        }
+        return names.contains(name(path));
+    }
+
+    /** The jars APPLY put in {@code /mods}: the next plan knows them without downloading them (audit: until the server restarts, its list does not). */
+    private void remember(String sid, List<JsonObject> doneSteps) {
+        Map<String, ModStage.Staged> staged = new LinkedHashMap<>();
+        stage.list().forEach(x -> staged.put(x.id(), x));
+        for (JsonObject st : doneSteps) {
+            ModStage.Staged j = staged.get(str(st, "staged"));
+            if ("move".equals(str(st, "kind")) && str(st, "to").startsWith("/mods/") && j != null) {
+                planner.placed(sid, name(str(st, "to")), j.size(), j.mods().stream().map(JarReader.Mod::id).toList());
+            }
         }
     }
 
@@ -529,17 +627,11 @@ public final class ModApply {
                 continue; // folders and uploads stay: nothing is ever deleted
             }
             try {
-                try {
-                    ptero.rename(sid, st.get("to").getAsString(), st.get("from").getAsString());
-                } catch (Ptero.Failed f) {
-                    JsonObject back = new JsonObject();
-                    back.addProperty("kind", "move");
-                    back.addProperty("from", st.get("to").getAsString());
-                    back.addProperty("to", st.get("from").getAsString());
-                    if (!happened(sid, back)) {
-                        throw f;
-                    }
-                }
+                JsonObject back = new JsonObject();
+                back.addProperty("kind", "move");
+                back.addProperty("from", st.get("to").getAsString());
+                back.addProperty("to", st.get("from").getAsString());
+                step(sid, back); // tried again after a passing error, as every step (audit)
                 synchronized (journal) {
                     st.addProperty("putBack", true);
                 }
@@ -674,13 +766,7 @@ public final class ModApply {
 
     private Map<String, Long> sizes(String sid, String dir) throws Ptero.Failed {
         Map<String, Long> out = new LinkedHashMap<>();
-        try {
-            ptero.list(sid, dir).stream().filter(Ptero.Entry::file).forEach(e -> out.put(e.name(), e.size()));
-        } catch (Ptero.Failed f) {
-            if (f.status() != 404) {
-                throw f;
-            }
-        }
+        ptero.listIfThere(sid, dir).stream().filter(Ptero.Entry::file).forEach(e -> out.put(e.name(), e.size())); // none when missing (SU-257)
         return out;
     }
 
@@ -705,6 +791,12 @@ public final class ModApply {
         if (m != null) {
             return refused(m);
         }
+        if (second) { // the code first, then UNDO's plan again (audit: as APPLY)
+            JsonObject answer = press(me, "undo", planId + "|" + mode, true, code, codes, pressedAt);
+            if (answer != null) {
+                return answer;
+            }
+        }
         JsonObject plan = undoPlan();
         if (!plan.get("ok").getAsBoolean()) {
             return refused(plan.get("message").getAsString());
@@ -712,9 +804,8 @@ public final class ModApply {
         if (!plan.get("id").getAsString().equals(planId)) {
             return refused("What UNDO would do changed since you saw it: look at it again.");
         }
-        JsonObject answer = press(me, "undo", planId + "|" + mode, second, code, codes, pressedAt);
-        if (answer != null) {
-            return answer;
+        if (!second) {
+            return press(me, "undo", planId + "|" + mode, false, code, codes, pressedAt);
         }
         if (!running.compareAndSet(0, -1)) {
             return refused("A batch is running: wait for it to finish.");

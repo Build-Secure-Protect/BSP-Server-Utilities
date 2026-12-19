@@ -74,6 +74,7 @@ class ModApplyTest {
         List<Runnable> deferred = new ArrayList<>();
         ModsLog log = new ModsLog(store, () -> (kind, payload) -> notices.add(kind + "|" + payload), clock::get);
         ModApply apply = new ModApply(planner, p, stage, store, log, clock::get, defer ? deferred::add : Runnable::run);
+        apply.pauseWith(ms -> { }); // no real waits between tries
         return new Net(p, store, stage, planner, apply, clock, notices, deferred);
     }
 
@@ -186,7 +187,7 @@ class ModApplyTest {
     @Test
     void a_failed_step_puts_its_server_back_and_stops_the_batch() throws Exception {
         Net n = network(false);
-        n.ptero().failAfter("rename", "cccc0003", 1, 500, "Wings is restarting");
+        n.ptero().failAfter("rename", "cccc0003", 1, 403, "Wings is restarting"); // a 403: not a passing error, so no second try
         ModPlan plan = n.planner().plan(Set.of());
         String newDir = plan.newDir();
         JsonObject started = applyBoth(n, plan.id(), codes());
@@ -337,5 +338,96 @@ class ModApplyTest {
                 ModApply.describe(JsonParser.parseString("{\"kind\":\"move\",\"from\":\"/mods/x.jar\",\"to\":\"/mods-old/d/undone/x.jar\"}").getAsJsonObject()));
         assertEquals("Mrgregles (panel)", ModsLog.actor("Mrgregles"));
         assertEquals(32, ModsLog.actor("A_Very_Long_Name_16" + "x".repeat(20)).length());
+    }
+
+    @Test
+    void a_fresh_server_with_no_mods_old_or_mods_new_is_planned_and_its_folders_made_one_level_at_a_time() throws Exception {
+        Net n = network(false);
+        assertFalse(n.ptero().server("aaaa0001").dirs.contains("/mods-old"), "a server that never had an update");
+        assertFalse(n.ptero().server("aaaa0001").dirs.contains("/mods-new"));
+        ModPlan plan = n.planner().plan(Set.of());
+        assertTrue(plan.servers().stream().noneMatch(s -> s.message() != null && s.message().contains("could not be listed")), plan.servers().toString());
+        assertTrue(plan.ok(), plan.message());
+        // the network's Wings answers 500 for a missing folder (SU-257): it is never asked for
+        assertTrue(n.ptero().calls().stream().noneMatch(c -> c.startsWith("list ") && (c.endsWith(" /mods-old") || c.endsWith(" /mods-new"))),
+                n.ptero().calls().toString());
+        assertTrue(ok(applyBoth(n, plan.id(), codes())));
+        List<String> made = n.ptero().calls().stream().filter(c -> c.startsWith("createFolder aaaa0001")).map(c -> c.substring(c.lastIndexOf(' ') + 1)).toList();
+        assertEquals(List.of("/mods-new", plan.newDir(), "/mods-old", plan.oldDir()), made, "parents first, one level each, each once");
+        assertEquals(List.of(OLD_JAR), names(n.ptero(), "aaaa0001", plan.oldDir()), "the old jar went to today's folder");
+        assertTrue(names(n.ptero(), "aaaa0001", "/mods").contains(NEW_JAR));
+
+        ModPlan again = n.planner().plan(Set.of()); // now the folders exist: they are listed, and today's name is taken
+        assertTrue(again.servers().stream().noneMatch(s -> s.message() != null && s.message().contains("could not be listed")));
+    }
+
+    @Test
+    void a_plan_where_no_server_can_be_listed_says_so() throws Exception {
+        Net n = network(false);
+        for (String id : List.of("aaaa0001", "bbbb0002", "cccc0003")) {
+            n.ptero().failFrom("list", id, 0);
+        }
+        ModPlan plan = n.planner().plan(Set.of());
+        assertEquals("No server could be planned: each one's tile says why.", plan.message());
+        assertFalse(plan.ok());
+    }
+
+    @Test
+    void a_passing_error_on_a_step_is_tried_again_and_the_batch_goes_on() throws Exception {
+        Net n = network(false);
+        n.ptero().failAfter("rename", "cccc0003", 1, 500, "Wings is restarting"); // once: the second try goes through
+        ModPlan plan = n.planner().plan(Set.of());
+        assertTrue(ok(applyBoth(n, plan.id(), codes())));
+        assertEquals("done", n.store().modsBatches(1).get(0).state());
+        assertTrue(names(n.ptero(), "cccc0003", "/mods").contains(NEW_JAR));
+    }
+
+    @Test
+    void a_move_wings_answers_but_does_not_make_puts_the_server_back() throws Exception {
+        Net n = network(true);
+        ModPlan plan = n.planner().plan(Set.of());
+        assertTrue(ok(applyBoth(n, plan.id(), codes())));
+        n.ptero().server("aaaa0001").files.remove("/mods/" + OLD_JAR); // gone before its move: Wings answers 204 and does nothing
+        n.deferred().forEach(Runnable::run);
+        PanelStore.ModsBatchRow row = n.store().modsBatches(1).get(0);
+        assertEquals("failed", row.state(), "what is where is checked after the moves (audit)");
+        assertTrue(row.journal().contains("is not in /mods-old"), row.journal());
+        assertFalse(names(n.ptero(), "aaaa0001", "/mods").contains(NEW_JAR), "put back: the new jar went out again");
+    }
+
+    @Test
+    void the_second_press_checks_the_code_before_planning_again() throws Exception {
+        Net n = network(false);
+        ModApply.CodeCheck codes = codes();
+        String id = n.planner().plan(Set.of()).id();
+        assertTrue(ok(n.apply().apply(owner(), id, Set.of(), "next", false, "", codes)));
+        int before = n.ptero().calls().size();
+        n.clock().addAndGet(1_000);
+        assertEquals("That code is wrong or already used: wait for the next one.", msg(n.apply().apply(owner(), id, Set.of(), "next", true, "999999", codes)));
+        assertEquals(before, n.ptero().calls().size(), "a wrong code is refused before Pterodactyl is asked anything (audit: a code read late no longer expires while a plan runs)");
+    }
+
+    @Test
+    void jars_this_panel_put_in_mods_are_not_downloaded_again_before_the_server_restarts() throws Exception {
+        Net n = network(false);
+        ModPlan plan = n.planner().plan(Set.of());
+        assertTrue(ok(applyBoth(n, plan.id(), codes())));
+        byte[] spark = ModsJarTest.jar(ModsJarTest.toml("spark"), "1.10.73");
+        n.stage().upload("Mrgregles", "spark-1.10.73.jar", spark.length, new ByteArrayInputStream(spark));
+        int before = n.ptero().calls().size();
+        n.planner().plan(Set.of());
+        assertTrue(n.ptero().calls().subList(before, n.ptero().calls().size()).stream().noneMatch(c -> c.startsWith("download") && c.contains(NEW_JAR)),
+                "the mod list still names the old jar, but the panel knows what it put there (audit)");
+    }
+
+    @Test
+    void a_starting_server_is_left_out_and_an_unknown_setup_is_said_not_guessed() throws Exception {
+        Net n = network(false);
+        n.ptero().server("aaaa0001").state = Ptero.State.STARTING;
+        ModPlan plan = n.planner().plan(Set.of());
+        ModPlan.Server spawn = plan.servers().stream().filter(x -> x.identifier().equals("aaaa0001")).findFirst().orElseThrow();
+        assertEquals(ModPlan.Status.LEFT_OUT, spawn.status());
+        assertTrue(spawn.message().startsWith("It is starting right now"), spawn.message());
+        assertTrue(plan.clientUnknown().startsWith("No network-wide TRUST MY SETUP"), "no setup taken: \"?\" on the page, not \"server\" (audit): " + plan.clientUnknown());
     }
 }

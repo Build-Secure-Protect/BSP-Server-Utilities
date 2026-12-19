@@ -245,7 +245,8 @@ class ModPlannerTest {
         assertTrue(p.ok(), p.json().toString());
         assertEquals("/mods-old/2026-12-17-2", p.oldDir(), "Spawn already has today's folder: the second that day (D1051)");
         assertEquals("/mods-new/2026-12-17-" + ModPlanner.batchTag(n.stage().list()), p.newDir(), "named by the day and the batch's jars");
-        assertEquals("2 servers · 2 jars out to /mods-old/2026-12-17-2/ · 2 in. Nothing else in /mods is touched.", p.message());
+        assertEquals("2 servers · 2 jars out to /mods-old/2026-12-17-2/ · 2 in. Nothing else in /mods is touched. 2 BSP servers are left out and will not change: see their tiles.",
+                p.message(), "left-out servers are said, not silently skipped (audit)");
         ModPlan.Server spawn = server(p, "Spawn");
         assertEquals(ModPlan.Status.CHANGES, spawn.status());
         assertEquals(List.of(new ModPlan.Offer(n.spark().id(), "spark-1.10.53.jar", List.of("spark"))), spawn.offers());

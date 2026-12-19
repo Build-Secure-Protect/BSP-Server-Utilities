@@ -181,8 +181,8 @@ public final class FakePtero implements Ptero {
         Paths.need(Paths.listable(dir), "the folder", dir);
         FakeServer s = call("list", id, dir);
         need(s, "file.read");
-        if (!s.dirs.contains(dir)) {
-            throw new Failed(404, "Pterodactyl answered 404: The requested resource could not be found.");
+        if (!s.dirs.contains(dir)) { // as the network's Wings answers a missing folder (SU-257): not 404
+            throw new Failed(500, "Pterodactyl answered 500 to GET files/list: There was an error while communicating with the machine running this server.");
         }
         List<Entry> out = new ArrayList<>();
         String prefix = dir.equals("/") ? "/" : dir + "/";
@@ -251,7 +251,7 @@ public final class FakePtero implements Ptero {
         FakeServer s = call("rename", id, from + " -> " + to);
         need(s, "file.update");
         if (!s.files.containsKey(from)) {
-            throw new Failed(404, "Pterodactyl answered 404 to PUT files/rename: The requested resource was not found on this server.");
+            return; // as Wings: a move whose source is missing answers 204 and does nothing (audit); the panel checks what is where
         }
         if (s.files.containsKey(to)) {
             throw new Failed(400, "Pterodactyl answered 400 to PUT files/rename: Cannot move or rename file, destination already exists.");
@@ -269,7 +269,11 @@ public final class FakePtero implements Ptero {
         Paths.need(Paths.folder(dir), "the folder", dir);
         FakeServer s = call("createFolder", id, dir);
         need(s, "file.create");
-        mkdirs(s, dir);
+        String parent = dir.lastIndexOf('/') <= 0 ? "/" : dir.substring(0, dir.lastIndexOf('/'));
+        if (!parent.equals("/") && !s.dirs.contains(parent)) { // stricter than Wings (which makes parents): the panel never relies on that
+            throw new Failed(500, "Pterodactyl answered 500 to POST files/create-folder: There was an error while communicating with the machine running this server.");
+        }
+        s.dirs.add(dir);
     }
 
     @Override

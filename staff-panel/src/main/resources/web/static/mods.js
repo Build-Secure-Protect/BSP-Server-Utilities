@@ -60,7 +60,8 @@ const ModsTab = (() => {
     const r = await call("/api/mods/plan", { adds: [...st.adds] });
     if (tok !== st.planTok) return;
     st.planning = false;
-    if (r && typeof r.id === "string") { st.plan = r; st.planErr = ""; } else { st.plan = null; st.planErr = r.message; }
+    // a plan that could not be made comes back with no id: its message, never a plan of nothing (audit)
+    if (r && typeof r.id === "string" && r.id) { st.plan = r; st.planErr = ""; } else { st.plan = null; st.planErr = (r && r.message) || "The plan could not be made."; }
     if (host) draw();
   }
   async function reload(withPlan) {
@@ -156,7 +157,10 @@ const ModsTab = (() => {
       c.appendChild(document.createTextNode(m.id + (j.mods.length > 1 ? " +" + (j.mods.length - 1) : "") + " "));
       c.appendChild(el("span", "v", m.version));
       const cs = client.get(j.id);
-      c.appendChild(cs ? chip("CLIENT", "mdcl") : st.plan ? chip("server", "so") : document.createTextNode(""));
+      // "?" when the trusted setup could not be told (no TRUST MY SETUP yet, or it cannot be read), never "server" (audit)
+      if (cs) c.appendChild(chip("CLIENT", "mdcl"));
+      else if (st.plan && st.plan.clientUnknown) { const q = chip("?", "so"); q.title = st.plan.clientUnknown; c.appendChild(q); }
+      else if (st.plan) c.appendChild(chip("server", "so"));
       const open = () => openDrawer({ kind: "jar", id: j.id });
       c.addEventListener("click", (ev) => { if (ev.target.classList.contains("x")) return; open(); });
       c.addEventListener("keydown", (ev) => { if (ev.key === "Enter") open(); });
@@ -246,7 +250,7 @@ const ModsTab = (() => {
       if (c.added) { const u = el("button", "mdadd on", "✓ ADDED"); u.type = "button"; u.title = "Skip it here again"; u.addEventListener("click", () => toggleAdd(s.bsp, c.staged)); line.appendChild(u); }
       t.appendChild(line);
     });
-    if (s.status === "LEFT_OUT") t.appendChild(el("div", "mdchg wrap dim", s.message));
+    if (s.status === "LEFT_OUT") t.appendChild(el("div", "mdchg wrap mdwhy", s.message)); // the reason at full strength: it is what to act on
     if (s.status === "REFUSED") t.appendChild(el("div", "mdrefuse sm", s.message));
     if (s.status === "NOTHING" && !s.offers.length) t.appendChild(el("div", "dim mdsmall", "Nothing in the batch is installed here."));
     if (s.offers.length) {
@@ -515,6 +519,9 @@ const ModsTab = (() => {
       body.appendChild(el("div", "mdsect", "IN PLAYERS' GAMES"));
       cs.forEach((c) => body.appendChild(el("div", c.sameFile ? "mdok" : "mdgold", c.sameFile ? "TRUST MY SETUP has this very file of " + c.id + ": the modpack already matches."
         : "TRUST MY SETUP has " + c.id + " " + (c.trustedVersion || "?") + ", another file. Update the modpack to this file, then press TRUST MY SETUP in game, or players' games will be flagged on the CLIENTS tab.")));
+    } else if (st.plan && st.plan.clientUnknown) { // not known whether players have it (audit)
+      body.appendChild(el("div", "mdsect", "IN PLAYERS' GAMES"));
+      body.appendChild(el("div", "mdgold", "Not known: " + st.plan.clientUnknown));
     }
     if (st.plan) {
       body.appendChild(el("div", "mdsect", "WHERE IT GOES"));

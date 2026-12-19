@@ -4629,3 +4629,19 @@ Four more independent reviews (the panel's side, security, the page, the docs); 
 - [ ] Restart the panel while network maintenance is on with the alert pause: after the restart, TURN OFF on ACCESS puts the alerts back ON.
 - [ ] Restart Redis, then at once turn the whitelist on: "The proxy isn't listening on Redis" until the proxy has subscribed again, then it works.
 
+## 2026-12-19: MODS on servers with no mods-old or mods-new yet (SU-257; panel 0.19.1)
+
+Found on the network during setup: every server's tile said "Its /mods could not be listed: Pterodactyl answered 500 …"; Wings' log on mc-main: `openat2 mods-old: file does not exist` for `GET …/files/list-directory?directory=%2Fmods-old`. JUnit: `ModApplyTest` +2 (a fresh server planned without asking for a missing folder, its folders made parents first, one level each, and planned again once they exist; a plan where no server can be listed says so), `PteroClientTest` (create-folder sent in its parent); the stand-in Pterodactyl now answers a missing folder with 500, so every MODS test runs that way.
+
+- [ ] Panel 0.19.1 on BSP-Staff-Panel: on a server with no `mods-old`, the MODS tab's tile shows its changes (or + ADD), not an error.
+- [ ] NEXT RESTART on one quiet server: Pterodactyl's Files shows `mods-old/<today>/` with the old jar and `mods-new/<stamp>/` made by the panel; then UNDO.
+
+## 2026-12-19: the audit of the MODS path against the real Pterodactyl and Wings (panel 0.19.1)
+
+Three independent reviews: the 0.19.1 change, the whole MODS path on this network, and every Pterodactyl and Wings call against their source (Wings 1.13.4/1.13.5 from the stack trace, Pterodactyl 1.15.1). Every confirmed finding fixed (the changelog lists them). JUnit 381/381: `ModApplyTest` 18 (+5: a passing error tried again; a move Wings answers but does not make puts the server back; the code checked before planning again; jars the panel placed not downloaded again; a starting server left out and an unknown setup said), `ModMaintenanceTest` 17 (+2: START sent again; OFFLINE must hold 21 s), updated tests for the stand-in's real Wings behaviour. Seen in `--demo` (0.19.1, port 8226): a staged jar planned on servers with no `mods-old`; NEXT RESTART applied (done) with its folders made; UNDO's plan "6 servers go back". Left as they are: MAINTENANCE NOW uploads the jars while the servers are stopped (one server at a time); the page's "server" chip in an old cached plan; jar names with `%xx`.
+
+- [ ] On the network with 0.19.1: the plan with the staged jar comes within a few seconds; each tile shows its change or + ADD.
+- [ ] JEI's chip: CLIENT if the trusted setup has it, "?" with a reason if the setup is not known.
+- [ ] NEXT RESTART on one quiet server, then the next plan (no download of the jar just placed), then UNDO.
+- [ ] MAINTENANCE NOW on one quiet server: the files change only after the server has been offline about 20 s; it starts again.
+

@@ -33,6 +33,16 @@ import java.util.Locale;
 public final class PteroClient implements Ptero {
     public static final Duration API_TIMEOUT = Duration.ofSeconds(15), FILE_TIMEOUT = Duration.ofMinutes(10), REACH_TIMEOUT = Duration.ofSeconds(5);
     static final int MAX_ANSWER = 8 * 1024 * 1024, MAX_PAGES = 20;
+    /**
+     * Pterodactyl's client API allows 256 requests a minute per user by default (its {@code throttle:api.client}): the
+     * panel keeps under it with a bucket of {@value #BURST} that refills at {@value #PER_MINUTE} a minute, so a plan runs
+     * at once and a long APPLY slows down instead of meeting 429s halfway (audit).
+     */
+    static final int BURST = 60, PER_MINUTE = 200;
+    /** The list of servers is kept this long (a plan, CHECK and the page each ask for it; one call per server inside). */
+    static final long SERVERS_KEPT_MS = 10_000L;
+    /** A download that brings no byte for this long is cut (Wings sets no deadline on downloads, audit). */
+    static final long DOWNLOAD_STALL_MS = 60_000L;
     private static final SecureRandom RANDOM = new SecureRandom();
     private final String base, key;
     private final HttpClient http;
@@ -41,6 +51,32 @@ public final class PteroClient implements Ptero {
         this(s.url(), s.key());
         if (!s.ready()) {
             throw new IllegalArgumentException(s.whyNot());
+        }
+    }
+
+    private final Object bucket = new Object();
+    private double tokens = BURST;
+    private long refilledAt = System.nanoTime();
+    private volatile List<Server> serversKept;
+    private volatile long serversAt;
+
+    /** Waits for a request's turn under Pterodactyl's limit (never long: at most one request's share of a minute). */
+    private void pace() throws Failed {
+        long waitMs;
+        synchronized (bucket) {
+            long now = System.nanoTime();
+            tokens = Math.min(BURST, tokens + (now - refilledAt) / 60e9 * PER_MINUTE);
+            refilledAt = now;
+            tokens -= 1;
+            waitMs = tokens >= 0 ? 0 : (long) Math.ceil(-tokens * 60_000.0 / PER_MINUTE);
+        }
+        if (waitMs > 0) {
+            try {
+                Thread.sleep(waitMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new Failed(0, "Stopped while waiting for Pterodactyl's request limit.");
+            }
         }
     }
 
@@ -108,6 +144,9 @@ public final class PteroClient implements Ptero {
     }
 
     private HttpResponse<InputStream> send1(HttpRequest req, String who) throws Failed {
+        if ("Pterodactyl".equals(who)) {
+            pace(); // Wings' signed addresses are not counted by the panel's limit
+        }
         try {
             return http.send(req, HttpResponse.BodyHandlers.ofInputStream());
         } catch (java.net.http.HttpTimeoutException t) {
@@ -196,8 +235,15 @@ public final class PteroClient implements Ptero {
 
     @Override
     public List<Server> servers() throws Failed {
+        List<Server> kept = serversKept;
+        if (kept != null && System.currentTimeMillis() - serversAt < SERVERS_KEPT_MS) {
+            return kept;
+        }
         try {
-            return servers0();
+            List<Server> got = servers0();
+            serversKept = got;
+            serversAt = System.currentTimeMillis();
+            return got;
         } catch (RuntimeException bad) {
             throw new Failed(0, "Pterodactyl's list of servers is not what its API sends (" + bad.getClass().getSimpleName() + ").");
         }
@@ -286,15 +332,30 @@ public final class PteroClient implements Ptero {
             throw new Failed(r.statusCode(), "Wings answered " + r.statusCode() + " to the download of " + file + ": " + detail(read(r, "Wings")));
         }
         long got = 0;
+        java.util.concurrent.atomic.AtomicLong moved = new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
         try (InputStream in = r.body(); OutputStream out = Files.newOutputStream(to)) {
+            java.util.concurrent.ScheduledFuture<?> watch = STALL.scheduleAtFixedRate(() -> { // no byte for a minute: cut (audit)
+                if (System.currentTimeMillis() - moved.get() > DOWNLOAD_STALL_MS) {
+                    try {
+                        in.close();
+                    } catch (IOException ignored) {
+                        // closing is all
+                    }
+                }
+            }, 10, 10, java.util.concurrent.TimeUnit.SECONDS);
             byte[] buf = new byte[64 * 1024];
             int n;
-            while ((n = in.read(buf)) > 0) {
-                got += n;
-                if (got > max) {
-                    throw new Failed(0, file + " is over " + max / 1_000_000 + " MB: the MODS tab does not read it.");
+            try {
+                while ((n = in.read(buf)) > 0) {
+                    moved.set(System.currentTimeMillis());
+                    got += n;
+                    if (got > max) {
+                        throw new Failed(0, file + " is over " + max / 1_000_000 + " MB: the MODS tab does not read it.");
+                    }
+                    out.write(buf, 0, n);
                 }
-                out.write(buf, 0, n);
+            } finally {
+                watch.cancel(false);
             }
         } catch (IOException e) {
             throw new Failed(0, "The download of " + file + " broke off: " + e.getMessage());
@@ -345,8 +406,9 @@ public final class PteroClient implements Ptero {
     public void createFolder(String server, String dir) throws Failed {
         Paths.need(Paths.folder(dir), "the folder", dir);
         JsonObject b = new JsonObject();
-        b.addProperty("root", "/");
-        b.addProperty("name", dir.substring(1));
+        int slash = dir.lastIndexOf('/'); // in its parent, one level: never left to whether Wings makes parents
+        b.addProperty("root", slash <= 0 ? "/" : dir.substring(0, slash));
+        b.addProperty("name", dir.substring(slash + 1));
         api("POST", "/api/client/servers/" + sid(server) + "/files/create-folder", b);
     }
 

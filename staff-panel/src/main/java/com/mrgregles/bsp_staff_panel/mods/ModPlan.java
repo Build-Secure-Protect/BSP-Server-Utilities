@@ -14,7 +14,8 @@ import java.util.List;
  * added), and the exact steps. Its {@link #id} is a fingerprint of every step and choice: APPLY (SU-250) plans again and
  * goes ahead only when the fingerprint is the one the Owner approved, so nothing runs that was not on the screen.
  */
-public record ModPlan(String id, long at, String oldDir, String newDir, List<Server> servers, List<ClientSide> clientSide, boolean ok, String message) {
+public record ModPlan(String id, long at, String oldDir, String newDir, List<Server> servers, List<ClientSide> clientSide, boolean ok, String message,
+                      String clientUnknown) {
 
     /** What a server's part is. */
     public enum Status {
@@ -157,6 +158,7 @@ public record ModPlan(String id, long at, String oldDir, String newDir, List<Ser
             cl.add(y);
         }
         o.add("clientSide", cl);
+        o.addProperty("clientUnknown", clientUnknown == null ? "" : clientUnknown); // why "?" and not "server" (audit)
         return o;
     }
 }

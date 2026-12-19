@@ -62,6 +62,7 @@ class ModMaintenanceTest {
         stage.upload("Mrgregles", NEW_JAR, c.length, new ByteArrayInputStream(c));
         ModPlanner planner = new ModPlanner(p, store, KEY, stage, clock::get, ZoneOffset.UTC, tmp.resolve("reads"));
         ModApply apply = new ModApply(planner, p, stage, store, new ModsLog(store, () -> null, clock::get), clock::get, Runnable::run);
+        apply.pauseWith(ms -> { });
         List<String> asked = new CopyOnWriteArrayList<>(), paused = new CopyOnWriteArrayList<>(), resumed = new CopyOnWriteArrayList<>();
         Map<String, String> refuse = new LinkedHashMap<>();
         ModMaintenance m = new ModMaintenance(apply, (servers, by, action) -> {
@@ -81,7 +82,7 @@ class ModMaintenanceTest {
             public void resume(String server) {
                 resumed.add(server);
             }
-        }).withKey(KEY);
+        }).withKey(KEY).stateCache(0); // the state cache's own test sets it back
         apply.withMaintenance(m);
         return new Net(p, store, stage, planner, apply, m, clock, asked, refuse, paused, resumed);
     }
@@ -262,7 +263,7 @@ class ModMaintenanceTest {
     @Test
     void a_file_failure_puts_back_skips_the_rest_and_still_starts_every_server() throws Exception {
         Net n = network(true);
-        n.ptero().failAfter("rename", MOON, 1, 500, "Wings is restarting");
+        n.ptero().failAfter("rename", MOON, 1, 403, "Wings is restarting"); // a 403: not a passing error, so no second try
         applyNow(n);
         after(n, 60_000);
         assertEquals(List.of(OLD_JAR), n.ptero().list(MOON, "/mods").stream().map(Ptero.Entry::name).toList(), "Moongrove put back");
@@ -404,5 +405,30 @@ class ModMaintenanceTest {
         assertEquals("MAINTENANCE NOW is not set up on this panel: choose NEXT RESTART.",
                 bare.apply(ModApplyTest.owner(), n.planner().plan(Set.of()).id(), Set.of(), "now", false, "", ModApplyTest.codes()).get("message").getAsString());
         assertTrue(n.asked().isEmpty(), "no warning sent");
+    }
+
+    @Test
+    void a_start_that_could_not_be_sent_is_sent_again() throws Exception {
+        Net n = network(false);
+        applyNow(n);
+        n.ptero().failAfter("power", SPAWN, 1, 502, "Bad Gateway"); // the stop goes, the first start does not
+        after(n, 60_000);
+        assertEquals("ready", phase(n, "Spawn"), "waiting to send the start again (audit: never left offline after one failed call)");
+        after(n, ModMaintenance.POLL_MS);
+        assertEquals("starting", phase(n, "Spawn"));
+        assertEquals(List.of("stop", "start", "start"), power(n, SPAWN));
+    }
+
+    @Test
+    void offline_must_hold_past_pterodactyl_s_state_cache_before_the_files() throws Exception {
+        Net n = network(false);
+        n.m().stateCache(ModMaintenance.STATE_CACHE_MS);
+        applyNow(n);
+        after(n, 60_000); // the stop; Spawn reads offline at once
+        assertEquals("stopping", phase(n, "Spawn"), "one offline reading may be Pterodactyl's 20 s cache (audit)");
+        assertFalse(n.ptero().server(SPAWN).files.containsKey("/mods/" + NEW_JAR));
+        after(n, ModMaintenance.STATE_CACHE_MS);
+        assertEquals("starting", phase(n, "Spawn"), "offline past the cache: the files, then the start");
+        assertTrue(n.ptero().server(SPAWN).files.containsKey("/mods/" + NEW_JAR));
     }
 }

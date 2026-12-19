@@ -205,7 +205,8 @@ class ModsCheckTest {
         p.put(id, "/mods/a.jar", new byte[]{1});
         p.put(id, "/mods-old/2026-12-17/a.jar", new byte[]{2});
         assertEquals(400, assertThrows(Ptero.Failed.class, () -> p.rename(id, "/mods/a.jar", "/mods-old/2026-12-17/a.jar")).status(), "a move onto a file is refused");
-        assertEquals(404, assertThrows(Ptero.Failed.class, () -> p.rename(id, "/mods/b.jar", "/mods-old/x/b.jar")).status());
+        p.rename(id, "/mods/b.jar", "/mods-old/x/b.jar"); // as Wings: a missing source answers 204 and does nothing (audit)
+        assertFalse(p.server(id).files.containsKey("/mods-old/x/b.jar"), "nothing was moved");
         p.rename(id, "/mods/a.jar", "/mods-old/2026-12-17-2/a.jar");
         assertTrue(p.list(id, "/mods-old").stream().anyMatch(e -> e.name().equals("2026-12-17-2") && !e.file()), "the move made its folder");
         assertTrue(p.list(id, "/mods").isEmpty());
