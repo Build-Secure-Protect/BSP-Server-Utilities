@@ -163,4 +163,27 @@ class ItemPicturesTest {
         assertEquals(11, p.current().export().id(), "too large: not fetched, the pictures held stay");
         assertTrue(p.problem().contains("larger than"), p.problem());
     }
+
+    @Test
+    void the_jei_and_emi_items_reach_the_page_with_their_lines_and_only_listed_data_can_be_added() throws Exception {
+        String items = "{\"cell\":32,\"perRow\":64,\"perSheet\":4096,\"items\":["
+                + "{\"id\":\"minecraft:enchanted_book\",\"nbt\":\"{StoredEnchantments:[{id:\\\"minecraft:sharpness\\\",lvl:5s}]}\",\"name\":\"Enchanted Book\",\"lines\":[\"Sharpness V\"]},"
+                + "{\"id\":\"mekanism:basic_fluid_tank\",\"big\":true,\"name\":\"Basic Fluid Tank\",\"lines\":[\"Water: 16,000 mB\"]},"
+                + "{\"id\":\"minecraft:stone\",\"name\":\"Stone\"}],"
+                + "\"tabs\":[{\"name\":\"More from JEI and EMI\",\"icon\":0,\"items\":[0,1]},{\"name\":\"Other\",\"icon\":2,\"items\":[2]}]}";
+        MemoryStore m = new MemoryStore();
+        ItemPictures p = new ItemPictures(m);
+        byte[] z = zip(items, NAMES, true, null);
+        put(m, 500, z, ItemPictures.sha256(z));
+        p.refresh();
+        JsonObject cat = JsonParser.parseString(p.current().catalog()).getAsJsonObject();
+        JsonObject book = cat.getAsJsonArray("items").get(0).getAsJsonObject(), tank = cat.getAsJsonArray("items").get(1).getAsJsonObject();
+        assertEquals("Sharpness V", book.getAsJsonArray("lines").get(0).getAsString(), "the tooltip lines go to the page as the game sent them");
+        assertTrue(tank.get("big").getAsBoolean() && !tank.has("nbt"), "an item whose data was left out stays marked, with no data");
+        assertEquals("More from JEI and EMI", cat.getAsJsonArray("tabs").get(0).getAsJsonObject().get("name").getAsString(), "the new tab, as any other");
+        assertTrue(p.knowsVariant("minecraft:enchanted_book", "{StoredEnchantments:[{id:\"minecraft:sharpness\",lvl:5s}]}"), "Sharpness V, listed: it can be added");
+        assertFalse(p.knowsVariant("minecraft:enchanted_book", "{StoredEnchantments:[{id:\"minecraft:sharpness\",lvl:50s}]}"), "a level nobody listed: refused");
+        assertFalse(p.knowsVariant("mekanism:basic_fluid_tank", "{mekData:{FluidTanks:[]}}"), "the big tank's data was never listed, so none can be given for it");
+        assertTrue(p.knowsVariant("mekanism:basic_fluid_tank", ""), "the plain item still can");
+    }
 }

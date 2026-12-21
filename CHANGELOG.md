@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.35.0] - 2026-12-21
+
+The staff panel's item picker can offer everything JEI and EMI show (SU-258; D1079, D1082 to D1085; audited before release). Only the game of the admin who runs `/su icons` needs this version, with the full modpack; the client's network protocol is unchanged (16), so players and the game servers need no new jar. Run `/su icons` once after updating. Use it with staff panel 0.19.2, which shows the new labels, can add items with up to 65,536 characters of data, and keeps back items whose data was left out; panel 0.19.1 still reads the export, but gives such an item without its data.
+
+### Added
+- The item pictures (`/su icons`) now also take JEI's and EMI's item lists, whichever is installed in the admin's game: every enchanted book level, potion, tipped arrow, spawn egg, and the filled or set-up variants mods show only in JEI or EMI. Items hidden in JEI's or EMI's own settings are included; items a mod or the modpack removed from them are not (their plain item still comes from its creative tab or Other). What no creative tab has goes under a new tab, "More from JEI and EMI", before "Other". Each item is listed once (same id and data).
+- Each item's tooltip lines (after its name, colours taken off, at most six of at most 120 characters) go with it, so the panel can tell variants apart ("Sharpness V") and search them. Lines that depend on a held key (Shift) are as the admin's keys were while drawing.
+- Chat lines saying how many items will be drawn and how many came from JEI and EMI; when JEI or EMI has not finished loading, or its list could not be read; and how many items have more data than the panel can carry.
+
+### Changed
+- An item's data now goes with it up to 65,536 characters (what the server takes when it gives an item; it was 4,096), in list order (the creative tabs first) while the item list stays under 22 MB as written, below the panel's 24 MB for one file. Items whose data does not fit are marked, so the panel can say they cannot be added with their data. If even the tooltip lines would not fit, they are all left out, and the chat says so.
+- A mod's tooltip or drawing that fails with an error (a missing optional class, a loop) no longer stops the export or the game: that item has no lines, or no picture.
+
 ## [0.34.0] - 2026-12-17
 
 The game servers' side of the staff panel's MODS tab (SU-246, audited in two rounds in SU-252). The client's network protocol is unchanged (16), so players need no new jar: only the game servers update (put it in the modpack when convenient, for the Action Log kind's name in the Logs tab). Use it with staff panel 0.18.0.

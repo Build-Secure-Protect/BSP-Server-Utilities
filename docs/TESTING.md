@@ -4645,3 +4645,21 @@ Three independent reviews: the 0.19.1 change, the whole MODS path on this networ
 - [ ] NEXT RESTART on one quiet server, then the next plan (no download of the jar just placed), then UNDO.
 - [ ] MAINTENANCE NOW on one quiet server: the files change only after the server has been offline about 20 s; it starts again.
 
+## 2026-12-21: SU-258, JEI and EMI in the item pictures (mod 0.35.0)
+Built and audited (three independent reviews): GameTests `ItemExportGameTests` (3: each item once, the tab order and icons; data in list order within the written size, quotes and non-Latin text measured as bytes, the rest marked big, lines left out when they alone would not fit; tooltip lines cleaned, never cut inside a character), 462/462 in all. Untested in game: everything that reads JEI and EMI and draws, since neither is in the dev run.
+- [ ] Put 0.35.0 in your own game (players and servers need nothing) with the full modpack, join any server, wait until JEI or EMI shows its list, then `/su icons` without holding Shift. Chat says "Items to draw: N, M of them from JEI and EMI…": note N and M (M should be in the thousands).
+- [ ] No "has not finished loading" or "could not be read" line. If one shows, wait a minute and run `/su icons` again (and send the game log's line if it says "could not be read").
+- [ ] Note any "N items have more data than the staff panel can carry" or "tooltip lines were left out" line.
+- [ ] Drawing and sending finish with "Done: N items in T tabs are on the staff panel." Note the time it took and the size in the server log. If it says "too big (… MB)", the zip went over 48 MB: send the numbers.
+- [ ] With panel 0.19.1 still: the picker has a "More from JEI and EMI" tab and adding a Sharpness V book gives Sharpness V. (0.19.1 would give an item marked big without its data: update the panel before giving such items.)
+- [ ] After panel 0.19.2: a machine or filled item from a mod (for example a filled tank) from that tab arrives with its contents.
+- [ ] An item hidden in JEI's or EMI's own settings is in the list.
+
+## 2026-12-21: SU-259, the item picker labelled (panel 0.19.2)
+Built and audited: JUnit 382/382 (the export's lines, big marker and new tab reach the page; listed data only can be added; data up to 65,536 characters gets through, longer is refused by name, the route keeps a limit; the picker's script builds no markup from the network). The picker's own logic (word search, numerals, the hover box, the big refusal) has no automated test: it was checked by hand in the demo. Seen in the demo: "sharpness 5" found Sharpness V only, the hover box and the lines under the chosen item, "Add 1 Enchanted Book (Sharpness V)" added, the over-long tank refused with no Add key, phone width fits; a search over 60,000 made-up items took about 5 ms. Untested on the network.
+- [ ] After `/su icons` from 0.35.0 (SU-258's checks): swap the panel to 0.19.2, reload, open a player's + ADD.
+- [ ] Search "sharpness 5", "swiftness", "@create" and a word from a modded tooltip: each finds what JEI shows.
+- [ ] Hover a few items in "More from JEI and EMI": the box shows their lines, follows the item when the page scrolls, and Escape closes it. On a phone, tapping shows them under the item, with no box.
+- [ ] Add Sharpness V and a long potion to a test player: they arrive as chosen.
+- [ ] If any item is shown faded, choosing it says it can't be added with its data, and "Choose the plain …" picks the plain one, which adds.
+- [ ] The picker stays quick to open and search with the full list (note the item count).

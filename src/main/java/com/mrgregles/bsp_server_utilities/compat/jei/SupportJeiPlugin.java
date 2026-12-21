@@ -27,6 +27,16 @@ public class SupportJeiPlugin implements IModPlugin {
     }
 
     @Override
+    public void onRuntimeAvailable(mezz.jei.api.runtime.IJeiRuntime runtime) {
+        JeiItems.runtime = runtime; // its item list, for the staff panel's item pictures (SU-258)
+    }
+
+    @Override
+    public void onRuntimeUnavailable() {
+        JeiItems.runtime = null;
+    }
+
+    @Override
     public void registerGuiHandlers(IGuiHandlerRegistration reg) {
         reg.addGlobalGuiHandler(new IGlobalGuiHandler() {
             @Override

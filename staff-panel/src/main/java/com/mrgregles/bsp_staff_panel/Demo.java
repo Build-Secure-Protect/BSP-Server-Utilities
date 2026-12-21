@@ -311,7 +311,10 @@ final class Demo {
                 {"Create", "create:brass_ingot", "create:brass_sheet", "create:brass_nugget", "create:brass_block", "create:brass_casing", "create:andesite_alloy", "create:cogwheel",
                         "create:shaft", "create:mechanical_press", "create:precision_mechanism", "create:electron_tube"},
                 {"Sophisticated Backpacks", "sophisticatedbackpacks:backpack", "sophisticatedbackpacks:iron_backpack", "sophisticatedbackpacks:gold_backpack"},
-                {"Other", "bsp_core:shatter_totem", "artifacts:ring_of_haste"}};
+                {"More from JEI and EMI", "minecraft:enchanted_book#sharpness:1", "minecraft:enchanted_book#sharpness:2", "minecraft:enchanted_book#sharpness:3",
+                        "minecraft:enchanted_book#sharpness:4", "minecraft:enchanted_book#sharpness:5", "minecraft:enchanted_book#unbreaking:3", "minecraft:enchanted_book#mending:1",
+                        "minecraft:potion|minecraft:long_swiftness", "mekanism:basic_fluid_tank!big"},
+                {"Other", "bsp_core:shatter_totem", "artifacts:ring_of_haste", "mekanism:basic_fluid_tank"}};
         int cell = 32, perRow = 64;
         java.util.List<String> entries = new java.util.ArrayList<>();
         com.google.gson.JsonArray tabList = new com.google.gson.JsonArray();
@@ -334,7 +337,16 @@ final class Demo {
         com.google.gson.JsonArray items = new com.google.gson.JsonArray();
         com.google.gson.JsonObject keys = new com.google.gson.JsonObject();
         for (int i = 0; i < entries.size(); i++) {
-            String[] e = entries.get(i).split("\\|");
+            String raw = entries.get(i), book = null; // "id#enchantment:level": an enchanted book; "id!big": its data too long (SU-259)
+            boolean big = raw.endsWith("!big");
+            if (big) {
+                raw = raw.substring(0, raw.length() - 4);
+            }
+            if (raw.contains("#")) {
+                book = raw.substring(raw.indexOf('#') + 1);
+                raw = raw.substring(0, raw.indexOf('#'));
+            }
+            String[] e = raw.split("\\|");
             String path = e[0].substring(e[0].indexOf(':') + 1), name = words(path) + (e.length > 1 ? " of " + words(e[1].substring(e[1].indexOf(':') + 1)) : "");
             int x = (i % perRow) * cell, y = (i / perRow) * cell, h = Math.abs(entries.get(i).hashCode());
             java.awt.Color c = java.awt.Color.getHSBColor((h % 360) / 360f, 0.45f, 0.75f);
@@ -353,6 +365,25 @@ final class Demo {
             if (e.length > 1) {
                 o.addProperty("nbt", "{Potion:\"" + e[1] + "\"}");
                 o.addProperty("v", e[1]);
+                com.google.gson.JsonArray lines = new com.google.gson.JsonArray();
+                lines.add(e[1].contains("long_") ? "Speed (08:00)" : e[1].contains("swiftness") ? "Speed (03:00)" : "Instant Health");
+                o.add("lines", lines);
+            }
+            if (book != null) {
+                String en = book.substring(0, book.indexOf(':')), lvl = book.substring(book.indexOf(':') + 1);
+                String[] roman = {"", "I", "II", "III", "IV", "V"};
+                o.addProperty("nbt", "{StoredEnchantments:[{id:\"minecraft:" + en + "\",lvl:" + lvl + "s}]}");
+                o.addProperty("name", "Enchanted Book");
+                com.google.gson.JsonArray lines = new com.google.gson.JsonArray();
+                lines.add(words(en) + (lvl.equals("1") && en.equals("mending") ? "" : " " + roman[Integer.parseInt(lvl)]));
+                o.add("lines", lines);
+            }
+            if (big) {
+                o.addProperty("big", true);
+                com.google.gson.JsonArray lines = new com.google.gson.JsonArray();
+                lines.add("Water: 16,000 mB");
+                lines.add("Hold Shift for details");
+                o.add("lines", lines);
             }
             items.add(o);
             String ns = e[0].substring(0, e[0].indexOf(':'));

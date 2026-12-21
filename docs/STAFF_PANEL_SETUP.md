@@ -499,7 +499,9 @@ Cloudflare and passes the address's visitors to the panel. Nothing comes in thro
 
 ## 13. Afterwards (optional)
 - **Item pictures**: an Admin or Owner types `/su icons` once in their own game with the full modpack; the panel then
-  shows every item with its picture and English name, and the item picker works. Again after a pack update. The
+  shows every item with its picture and English name, and the item picker works. Again after a pack update. From
+  BSP-Server Utilities 0.35.0 it also takes everything JEI and EMI list (every enchanted book level, potion and modded
+  variant), so have JEI or EMI in that game and let it finish loading first. The
   panel takes the new pictures within a minute; a page already open keeps grey tiles with two letters until it is
   reloaded.
 - **The map**: [STAFF_MAP_SETUP.md](STAFF_MAP_SETUP.md) (BlueMap's own server, the mounts, `map.root`).

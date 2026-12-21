@@ -1,5 +1,18 @@
 # BSP staff web panel: changelog
 
+## [0.19.2] - 2026-12-21
+
+The item picker for the JEI and EMI items (SU-259; D1079, D1082 to D1085; audited before release). Works with any export; the labels and the new tab come with BSP-Server Utilities 0.35.0's `/su icons`.
+
+### Added
+- The picker shows each item's tooltip lines: in a game-style box under a mouse pointer or keyboard focus (not on a tap; Escape closes it), and under the chosen item. The Add key names the variant: "Add 1 Enchanted Book (Sharpness V)", and wraps when it is long.
+- The search reads the tooltip lines as well as the name and id, word by word, and a number 1 to 10 also matches its Roman numeral: "sharpness 5" finds Sharpness V, "@mekanism water" a filled tank.
+- An item whose data the export had to leave out is shown faded and cannot be added ("Can't be added with its data"), instead of being given as the bare item; a key chooses the plain one instead.
+
+### Changed
+- Item data up to 65,536 characters can be added (it was 8,192), the most the game servers take; that one request may be up to 256 KB. Longer data is refused with its own message instead of "Not an item id".
+- The search box and the tabs say how many items there are, with thousands separated.
+
 ## [0.19.1] - 2026-12-19
 
 The MODS tab on servers that never had an update (SU-257). Found on the network: every server was left out of the plan with "Its /mods could not be listed: Pterodactyl answered 500 … There was an error while communicating with the machine running this server".

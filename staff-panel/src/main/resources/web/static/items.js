@@ -36,7 +36,15 @@ const Pictures = (() => {
   }
   const keyName = (k) => cat && cat.names && cat.names.keys && k ? cat.names.keys[k] : undefined;
   const enchName = (id) => cat && cat.names && cat.names.ench ? cat.names.ench[id] : undefined;
-  return { load, ready: () => cat, meta: () => meta, indexOf, icon, keyName, enchName };
+  // what the picker's search reads for each item: its name, its tooltip lines (from 0.35.0's export) and its id (SU-259)
+  let hayOf = null, hayFor = null;
+  function hay(i) {
+    if (hayFor !== cat) { hayOf = new Array(cat ? cat.items.length : 0); hayFor = cat; }
+    let h = hayOf[i];
+    if (h === undefined) { const it = cat.items[i]; h = hayOf[i] = ((it.name || "") + "\n" + (Array.isArray(it.lines) ? it.lines.join("\n") : "") + "\n" + it.id).toLowerCase(); }
+    return h;
+  }
+  return { load, ready: () => cat, meta: () => meta, indexOf, icon, keyName, enchName, hay };
 })();
 // A player's items (SU-39; D256, D279, D336 to D338, D360, D372): laid out as the game's own inventory screen (armour on
 // the left, the player's head, Curios and offhand on the right, the 27 slots and the hotbar), the ender chest, backpacks
@@ -169,13 +177,13 @@ const Items = (() => {
   }
   // a key whose second press within 3 s does it: its words change in place, so focus stays on it (D338, D339)
   function sureKey(b, key, plain, sureText, plainCls, act, ready) {
-    const left = armedFor(key) ? 3000 - (Date.now() - armed.at) : 0;
-    b.textContent = left > 0 ? sureText() : plain(); b.className = left > 0 ? "btn sm sure" : plainCls;
+    const left = armedFor(key) ? 3000 - (Date.now() - armed.at) : 0, sureCls = "btn sm sure" + (/\btall\b/.test(plainCls) ? " tall" : "");
+    b.textContent = left > 0 ? sureText() : plain(); b.className = left > 0 ? sureCls : plainCls;
     unarm(b, left, plain(), plainCls);
     b.addEventListener("click", () => {
       if (busy) return;
       if (ready && !ready()) return;
-      if (!sure(key)) { b.textContent = sureText(); b.className = "btn sm sure"; unarm(b, 3000, plain(), plainCls); return; }
+      if (!sure(key)) { b.textContent = sureText(); b.className = sureCls; unarm(b, 3000, plain(), plainCls); return; }
       b.disabled = true; act();
     });
   }
@@ -208,10 +216,56 @@ const Items = (() => {
     });
     return b;
   }
-  // the picker (D271, D360): the creative inventory, tabs along the top, a search box (name, or @mod), slots. Choosing a
-  // tab, searching and picking an item change the picker in place; a tab's items are drawn a screenful at a time.
+  // the picker (D271, D360): the creative inventory, tabs along the top, a search box (name, tooltip line or id, or @mod),
+  // slots. Choosing a tab, searching and picking an item change the picker in place; a tab's items are drawn a screenful at
+  // a time. From the 0.35.0 export (SU-258, SU-259; D1079, D1082 to D1085) each item has its tooltip lines: shown on hover
+  // and under the chosen item, and searched ("sharpness 5" finds Sharpness V); an item whose data the export left out
+  // (big) is shown but cannot be added, rather than given bare.
   const PAGE = 180;
+  // the search's words, each a test every match passes; a number 1 to 10 also matches its Roman numeral as a word, so
+  // "sharpness 5" finds "Sharpness V"
+  function searchWords(text) {
+    return text.split(/\s+/).filter(Boolean).map((w) => {
+      const n = /^[0-9]+$/.test(w) ? Number(w) : 0, r = n >= 1 && n < ROMAN.length ? ROMAN[n].toLowerCase() : "";
+      if (!r) return (h) => h.includes(w);
+      const re = new RegExp("(^|[^a-z0-9])(" + w + "|" + r + ")($|[^a-z0-9])");
+      return (h) => re.test(h);
+    });
+  }
+  // an item's tooltip lines, only the strings (the export comes from a player's game: anything else is left out)
+  const linesOf = (it) => Array.isArray(it.lines) ? it.lines.filter((x) => typeof x === "string" && x) : [];
+  // the hover tooltip, as in game: one box for the page, beside the item under a mouse pointer or keyboard focus (never
+  // for a tap, which shows the lines under the chosen item instead); moved with its key, gone when the key scrolls out
+  // of sight, is hidden or redrawn away, or on Escape
+  let tipBox = null, tipAt = null, tipWatch = 0;
+  const visible = (b) => b.isConnected && b.getClientRects().length > 0;
+  function placeTip() {
+    if (!tipBox || !tipAt) return;
+    const a = tipAt.getBoundingClientRect(), g = tipAt.closest(".pgrid"), r = g ? g.getBoundingClientRect() : null;
+    if (!visible(tipAt) || (r && (a.bottom < r.top || a.top > r.bottom)) || a.bottom < 0 || a.top > window.innerHeight) { hideTip(); return; }
+    const w = tipBox.offsetWidth, hgt = tipBox.offsetHeight;
+    let x = a.right + 8, y = a.top - 4;
+    if (x + w > window.innerWidth - 8) x = Math.max(8, a.left - w - 8);
+    if (y + hgt > window.innerHeight - 8) y = Math.max(8, window.innerHeight - hgt - 8);
+    tipBox.style.left = x + "px"; tipBox.style.top = y + "px";
+  }
+  function showTip(b, it) {
+    hideTip();
+    tipAt = b;
+    tipWatch = setInterval(() => { if (!visible(b)) hideTip(); }, 300); // its key redrawn away or hidden under the pointer
+    tipBox = el("div", "mctip ptip");
+    tipBox.appendChild(el("div", "n", it.name));
+    linesOf(it).forEach((ln) => tipBox.appendChild(el("div", "g", ln)));
+    tipBox.appendChild(el("div", "bl", it.id));
+    if (it.big) tipBox.appendChild(el("div", "gd", "Can't be added with its data"));
+    document.body.appendChild(tipBox);
+    placeTip();
+  }
+  function hideTip() { clearInterval(tipWatch); tipAt = null; if (tipBox) { tipBox.remove(); tipBox = null; } }
+  document.addEventListener("scroll", () => { if (tipBox) placeTip(); }, { capture: true, passive: true });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && tipBox) hideTip(); });
   function picker(p, area, version) {
+    hideTip(); // the keys it was beside are being drawn again
     const cat = Pictures.ready();
     const f = el("div", "addbox picker");
     f.appendChild(el("div", "ilab2", "ADD TO " + p.name.toUpperCase() + " · " + where(area.id, 0).replace(/ slot 1$/, "").replace(/hotbar 1/, "inventory").toUpperCase()));
@@ -224,7 +278,7 @@ const Items = (() => {
       tabs.appendChild(b); return b;
     });
     f.appendChild(tabs);
-    const q = el("input", "pickq"); q.type = "search"; q.placeholder = "Search " + cat.items.length + " items, or @mod"; q.value = adding.q; q.dataset.keep = "pickq";
+    const q = el("input", "pickq"); q.type = "search"; q.placeholder = "Search " + cat.items.length.toLocaleString("en-GB") + " items by name, tooltip or id, or @mod"; q.value = adding.q; q.dataset.keep = "pickq";
     q.autocapitalize = "off"; q.spellcheck = false;
     q.addEventListener("input", () => { adding.q = q.value; clearTimeout(adding.timer); adding.timer = setTimeout(() => { adding.shown = PAGE; fill(); g.scrollTop = 0; }, 200); });
     f.appendChild(q);
@@ -233,21 +287,27 @@ const Items = (() => {
     f.appendChild(lab); f.appendChild(g); f.appendChild(more); f.appendChild(below);
     function list() {
       const words2 = adding.q.trim().toLowerCase();
-      if (!words2) { const t = cat.tabs[adding.tab] || cat.tabs[0]; return { items: t ? t.items : [], label: t ? t.name.toUpperCase() + " · " + (t.items || []).length : "" }; }
+      if (!words2) { const t = cat.tabs[adding.tab] || cat.tabs[0]; return { items: t ? t.items : [], label: t ? t.name.toUpperCase() + " · " + (t.items || []).length.toLocaleString("en-GB") : "" }; }
       let mod = null, text = words2;
       if (text.startsWith("@")) { const sp = text.indexOf(" "); mod = (sp < 0 ? text.slice(1) : text.slice(1, sp)); text = sp < 0 ? "" : text.slice(sp + 1).trim(); }
-      const out = [];
+      const tests = searchWords(text), out = [];
       for (let i = 0; i < cat.items.length; i++) {
         const it = cat.items[i], ns = it.id.slice(0, it.id.indexOf(":"));
         if (mod && !ns.startsWith(mod)) continue;
-        if (text && !(it.name || "").toLowerCase().includes(text) && !it.id.includes(text)) continue;
+        if (tests.length) { const h = Pictures.hay(i); if (!tests.every((t) => t(h))) continue; }
         out.push(i);
       }
-      return { items: out, label: out.length + " found" };
+      return { items: out, label: out.length.toLocaleString("en-GB") + " found" };
     }
     function itemKey(i) {
-      const b = el("button", "islot" + (i === adding.sel ? " sel" : "")); b.type = "button"; b.title = cat.items[i].name; b.dataset.keep = "pick:" + i;
-      const ic = Pictures.icon(i, 24); b.appendChild(ic || el("span", "ilt", letters(cat.items[i])));
+      const it = cat.items[i], lines = linesOf(it);
+      const b = el("button", "islot" + (i === adding.sel ? " sel" : "") + (it.big ? " big" : "")); b.type = "button"; b.dataset.keep = "pick:" + i;
+      b.setAttribute("aria-label", [it.name].concat(lines).join(", ") + (it.big ? ". Cannot be added with its data" : ""));
+      const ic = Pictures.icon(i, 24); b.appendChild(ic || el("span", "ilt", letters(it)));
+      b.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") showTip(b, it); });
+      b.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hideTip(); });
+      b.addEventListener("focus", () => { if (b.matches(":focus-visible")) showTip(b, it); }); // keyboard focus, not a click or a redraw giving focus back
+      b.addEventListener("blur", hideTip);
       b.addEventListener("click", () => {
         adding.sel = i;
         g.querySelectorAll(".islot.sel").forEach((x) => x.classList.remove("sel")); b.classList.add("sel");
@@ -256,6 +316,7 @@ const Items = (() => {
       return b;
     }
     function fill() {
+      hideTip();
       const l = list();
       tabKeys.forEach((b, i) => b.classList.toggle("on", i === adding.tab && !adding.q.trim()));
       lab.textContent = l.label;
@@ -276,14 +337,35 @@ const Items = (() => {
     function fillBelow() {
       below.textContent = "";
       if (adding.sel < 0) return;
-      const it = cat.items[adding.sel];
+      const it = cat.items[adding.sel], lines = linesOf(it);
       const r = el("div", "pickrow"); const ic = Pictures.icon(adding.sel, 32); if (ic) r.appendChild(ic);
-      const t = el("div", "grow"); t.appendChild(el("div", "nm", it.name)); t.appendChild(el("div", "sub mono", it.id)); r.appendChild(t); below.appendChild(r);
+      const t = el("div", "grow"); t.appendChild(el("div", "nm", it.name));
+      lines.forEach((ln) => t.appendChild(el("div", "plines", ln)));
+      t.appendChild(el("div", "sub mono", it.id)); r.appendChild(t); below.appendChild(r);
+      if (it.big) {
+        let plainAt = -1;
+        for (let i = 0; i < cat.items.length && plainAt < 0; i++) { const o = cat.items[i]; if (o.id === it.id && !o.nbt && !o.big) plainAt = i; }
+        below.appendChild(el("div", "err", "Can't be added with its data: it is too long for the item pictures to carry. Give it in game" + (plainAt >= 0 ? ", or add the plain one." : ".")));
+        if (plainAt >= 0) {
+          const pb = el("button", "btn sm ghost", "Choose the plain " + cat.items[plainAt].name); pb.type = "button"; pb.dataset.keep = "pickplain";
+          pb.addEventListener("click", () => {
+            adding.sel = plainAt;
+            g.querySelectorAll(".islot.sel").forEach((x) => x.classList.remove("sel"));
+            const k = g.querySelector('[data-keep="pick:' + plainAt + '"]'); if (k) k.classList.add("sel");
+            fillBelow();
+          });
+          below.appendChild(pb);
+        }
+        return;
+      }
+      // the variant in the Add key: the first tooltip line that reads as one ("Sharpness V"), not a heading ("When in Main Hand:")
+      const tag = it.nbt ? lines.find((ln) => !/:$/.test(ln)) : undefined;
+      const what = it.name + (tag ? " (" + (tag.length > 40 ? tag.slice(0, 39) + "\u2026" : tag) + ")" : "");
       const go = el("button"); go.type = "button"; go.dataset.keep = "addgo";
-      const plain = () => "Add " + adding.count + " " + it.name, sure2 = () => "Sure? Add " + adding.count + " " + it.name;
+      const plain = () => "Add " + adding.count + " " + what, sure2 = () => "Sure? Add " + adding.count + " " + what;
       const key = "add " + p.id + " " + area.id + " " + adding.sel;
       below.appendChild(countRow(() => { go.textContent = armedFor(key) ? sure2() : plain(); }));
-      sureKey(go, key, plain, sure2, "btn sm",
+      sureKey(go, key, plain, sure2, "btn sm tall",
         () => change(p, "/api/items/add", { player: p.id, area: area.id, item: it.id, snbt: it.nbt || "", count: adding.count, version }));
       below.appendChild(go);
     }

@@ -1,7 +1,6 @@
 package com.mrgregles.bsp_server_utilities.client;
 
 import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.pipeline.TextureTarget;
@@ -14,18 +13,18 @@ import com.mrgregles.bsp_server_utilities.BSPServerUtilities;
 import com.mrgregles.bsp_server_utilities.network.IconsBeginPacket;
 import com.mrgregles.bsp_server_utilities.network.IconsPartPacket;
 import com.mrgregles.bsp_server_utilities.network.ServerUtilsNetwork;
+import com.mrgregles.bsp_server_utilities.web.ItemExportList;
 import com.mrgregles.bsp_server_utilities.web.WebItemsUpload;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
+import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
@@ -39,7 +38,6 @@ import org.joml.Matrix4f;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
@@ -47,23 +45,23 @@ import java.util.zip.ZipOutputStream;
 
 /**
  * The item pictures for the staff web panel, drawn by an admin's own game (SU-41; D271, D340, D373). Asked by the server
- * after {@code /su icons}: every item of every creative tab (and every other item, under "Other") drawn at 32 pixels into
- * sheets of 64 x 64, a few hundred a frame so the game keeps running; then a zip of {@code items.json} (each item's id, tags,
- * English name and tab), {@code names.json} (English for item keys, enchantments and effects) and {@code sheet<n>.png},
- * sent back in pieces of {@link WebItemsUpload#PIECE} bytes a few a tick. Progress shows on the action bar.
+ * after {@code /su icons}: every item of every creative tab, then everything JEI and EMI list that no creative tab has
+ * (SU-258, D1083 to D1085; hidden ones too), then every other item under "Other", drawn at 32 pixels into sheets of
+ * 64 x 64, a few hundred a frame so the game keeps running; then a zip of {@code items.json} (each item's id, tags, English
+ * name, tooltip lines and tab; see {@link ItemExportList}), {@code names.json} (English for item keys, enchantments and
+ * effects) and {@code sheet<n>.png}, sent back in pieces of {@link WebItemsUpload#PIECE} bytes a few a tick. Progress shows
+ * on the action bar.
  */
 @Mod.EventBusSubscriber(modid = BSPServerUtilities.MODID, value = Dist.CLIENT)
 public final class IconExport {
     public static final int CELL = 32, SHEET = 2048, PER_ROW = SHEET / CELL, PER_SHEET = PER_ROW * PER_ROW, PER_FRAME = 256, PIECES_PER_TICK = 3;
-    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
-
-    private record Entry(ItemStack stack, String id, String nbt) {
-    }
+    private static final Gson GSON = ItemExportList.GSON;
 
     private static final class Job {
         final String ticket;
-        final List<Entry> entries = new ArrayList<>();
-        final JsonArray tabs = new JsonArray();
+        final ItemExportList list = new ItemExportList();
+        final List<ItemExportList.Entry> entries = list.entries();
+        final List<List<String>> lines = new ArrayList<>();
         final List<byte[]> sheets = new ArrayList<>();
         int drawn;
         @Nullable
@@ -98,8 +96,9 @@ public final class IconExport {
         }
         try {
             Job j = new Job(ticket);
-            collect(j);
+            int extra = collect(j);
             job = j;
+            say("sources", "Items to draw: %s, %s of them from JEI and EMI that no creative tab has.", false, j.entries.size(), extra);
             say("drawing", "Drawing item pictures: %s / %s", false, 0, j.entries.size());
         } catch (RuntimeException e) {
             BSPServerUtilities.LOGGER.warn("Item pictures for the staff panel: {}", e.toString());
@@ -107,73 +106,69 @@ public final class IconExport {
         }
     }
 
-    private static void collect(Job j) {
+    /** Fills the job's list; answers how many items JEI and EMI added that no creative tab has. */
+    private static int collect(Job j) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) {
             throw new IllegalStateException("not in a world");
         }
         CreativeModeTabs.tryRebuildTabContents(mc.player.connection.enabledFeatures(), true, mc.level.registryAccess());
-        Map<String, Integer> seen = new LinkedHashMap<>();
+        ItemExportList list = j.list;
         for (CreativeModeTab tab : CreativeModeTabs.tabs()) {
-            if (tab.getType() != CreativeModeTab.Type.CATEGORY) {
-                continue;
+            if (tab.getType() == CreativeModeTab.Type.CATEGORY) {
+                list.tab(tab.getDisplayName().getString(), tab.getDisplayItems(), tab.getIconItem(), false);
             }
-            JsonArray items = new JsonArray();
-            for (ItemStack st : tab.getDisplayItems()) {
-                int i = add(j, seen, st);
-                if (i >= 0) {
-                    items.add(i);
+        }
+        List<ItemStack> more = new ArrayList<>();
+        if (ModList.get().isLoaded("jei")) {
+            try {
+                List<ItemStack> jei = com.mrgregles.bsp_server_utilities.compat.jei.JeiItems.all();
+                if (jei == null) {
+                    say("jei_wait", "JEI has not finished loading: its extra items are left out. Run /su icons again in a minute.", false);
+                } else {
+                    more.addAll(jei);
                 }
-            }
-            if (items.isEmpty()) {
-                continue;
-            }
-            JsonObject t = new JsonObject();
-            t.addProperty("name", tab.getDisplayName().getString());
-            t.addProperty("icon", Math.max(0, add(j, seen, tab.getIconItem())));
-            t.add("items", items);
-            j.tabs.add(t);
-        }
-        JsonArray other = new JsonArray(); // items in no tab (and the search tab's extras): their pictures for inventories
-        for (ItemStack st : CreativeModeTabs.searchTab().getDisplayItems()) {
-            int before = j.entries.size(), i = add(j, seen, st);
-            if (i >= before) {
-                other.add(i);
+            } catch (RuntimeException | LinkageError e) {
+                BSPServerUtilities.LOGGER.warn("Item pictures: JEI's item list could not be read: {}", e.toString());
+                say("list_failed", "%s's item list could not be read, so its extra items are left out: the game log says why.", false, "JEI");
             }
         }
+        if (ModList.get().isLoaded("emi")) {
+            try {
+                List<ItemStack> emi = com.mrgregles.bsp_server_utilities.compat.emi.EmiItems.all();
+                if (emi == null) {
+                    say("emi_wait", "EMI has not finished loading: its extra items are left out. Run /su icons again in a minute.", false);
+                } else {
+                    more.addAll(emi);
+                }
+            } catch (RuntimeException | LinkageError e) {
+                BSPServerUtilities.LOGGER.warn("Item pictures: EMI's item list could not be read: {}", e.toString());
+                say("list_failed", "%s's item list could not be read, so its extra items are left out: the game log says why.", false, "EMI");
+            }
+        }
+        int before = list.size();
+        list.tab(ItemExportList.JEI_EMI_TAB, more, null, true);
+        int extra = list.size() - before;
+        List<ItemStack> other = new ArrayList<>(CreativeModeTabs.searchTab().getDisplayItems()); // the search tab's extras, then every item in no tab
         for (Item it : ForgeRegistries.ITEMS) {
-            int before = j.entries.size(), i = add(j, seen, new ItemStack(it));
-            if (i >= before) {
-                other.add(i);
-            }
+            other.add(new ItemStack(it));
         }
-        if (!other.isEmpty()) {
-            JsonObject t = new JsonObject();
-            t.addProperty("name", "Other");
-            t.addProperty("icon", other.get(0).getAsInt());
-            t.add("items", other);
-            j.tabs.add(t);
-        }
+        list.tab(ItemExportList.OTHER_TAB, other, null, true);
+        return extra;
     }
 
-    /** The entry's index, an earlier one for the same item and tags, or -1 for nothing. */
-    private static int add(Job j, Map<String, Integer> seen, ItemStack st) {
-        if (st == null || st.isEmpty() || st.is(Items.AIR)) {
-            return -1;
+    /** An item's tooltip lines for the panel (the name left out), or none when its tooltip cannot be made. */
+    private static List<String> tooltip(ItemStack st) {
+        try {
+            List<Component> l = st.getTooltipLines(Minecraft.getInstance().player, TooltipFlag.Default.NORMAL);
+            List<String> raw = new ArrayList<>(l.size());
+            for (Component c : l) {
+                raw.add(c.getString());
+            }
+            return ItemExportList.cleanLines(raw);
+        } catch (RuntimeException | LinkageError | StackOverflowError e) { // a mod's tooltip that fails (a missing optional class, a loop): no lines
+            return List.of();
         }
-        ResourceLocation id = ForgeRegistries.ITEMS.getKey(st.getItem());
-        if (id == null) {
-            return -1;
-        }
-        String nbt = st.getTag() == null ? "" : st.getTag().toString();
-        String key = id + "|" + nbt;
-        Integer at = seen.get(key);
-        if (at != null) {
-            return at;
-        }
-        j.entries.add(new Entry(st.copyWithCount(1), id.toString(), nbt));
-        seen.put(key, j.entries.size() - 1);
-        return j.entries.size() - 1;
     }
 
     @SubscribeEvent
@@ -192,7 +187,7 @@ public final class IconExport {
                 finishSheet(j);
                 pack(j);
             }
-        } catch (Exception x) {
+        } catch (Exception | LinkageError | StackOverflowError x) {
             stop(j);
             BSPServerUtilities.LOGGER.warn("Item pictures for the staff panel: {}", x.toString());
             say("failed", "The item pictures could not be drawn: %s", false, x.toString());
@@ -208,6 +203,11 @@ public final class IconExport {
         }
         int end = Math.min(j.entries.size(), j.drawn + PER_FRAME);
         end = Math.min(end, (j.drawn / PER_SHEET + 1) * PER_SHEET); // never past this sheet
+        for (int i = j.drawn; i < end; i++) { // this frame's tooltip lines, before the drawing state is set up
+            if (j.lines.size() == i) {
+                j.lines.add(tooltip(j.entries.get(i).stack()));
+            }
+        }
         j.target.bindWrite(true);
         RenderSystem.backupProjectionMatrix();
         RenderSystem.setProjectionMatrix(new Matrix4f().setOrtho(0, SHEET, SHEET, 0, 1000, 21000), VertexSorting.ORTHOGRAPHIC_Z);
@@ -224,7 +224,7 @@ public final class IconExport {
                 int cell = i % PER_SHEET;
                 try {
                     g.renderItem(j.entries.get(i).stack(), (cell % PER_ROW) * 16, (cell / PER_ROW) * 16);
-                } catch (RuntimeException bad) {
+                } catch (RuntimeException | LinkageError | StackOverflowError bad) {
                     // an item that cannot draw itself stays empty; the panel shows its letters
                 }
             }
@@ -274,21 +274,31 @@ public final class IconExport {
         Minecraft mc = Minecraft.getInstance();
         items.addProperty("by", mc.player == null ? "" : mc.player.getGameProfile().getName());
         items.addProperty("mods", ModList.get().size());
-        JsonArray list = new JsonArray();
-        for (Entry en : j.entries) {
-            JsonObject o = new JsonObject();
-            o.addProperty("id", en.id());
-            if (!en.nbt().isEmpty() && en.nbt().length() <= 4096) {
-                o.addProperty("nbt", en.nbt());
+        items.add("tabs", j.list.tabs());
+        List<String> itemNames = new ArrayList<>(j.entries.size());
+        for (ItemExportList.Entry en : j.entries) {
+            String n;
+            try {
+                n = en.stack().getHoverName().getString();
+            } catch (RuntimeException | LinkageError | StackOverflowError e) {
+                n = en.id();
             }
-            o.addProperty("name", en.stack().getHoverName().getString());
-            if (en.stack().getTag() != null && en.stack().getTag().contains("Potion")) {
-                o.addProperty("v", en.stack().getTag().getString("Potion"));
-            }
-            list.add(o);
+            itemNames.add(n);
         }
-        items.add("items", list);
-        items.add("tabs", j.tabs);
+        // the list within what the panel reads (SU-258 audit): each item's data while it fits, the rest marked big
+        ItemExportList.Packed packed = j.list.pack(itemNames, j.lines, ItemExportList.MAX_JSON_BYTES, ItemExportList.bytes(items) + 16);
+        if (packed == null) {
+            stop(j);
+            say("failed", "The item pictures could not be drawn: %s", false, "too many items for the staff panel's list (" + j.entries.size() + ")");
+            return;
+        }
+        items.add("items", packed.items());
+        if (packed.big() > 0) {
+            say("big", "%s items have more data than the staff panel can carry: it shows them but cannot add them with their data.", false, packed.big());
+        }
+        if (packed.linesLeftOut()) {
+            say("no_lines", "The items' tooltip lines were left out to keep the list small enough for the staff panel.", false);
+        }
         JsonObject names = new JsonObject(), keys = new JsonObject(), ench = new JsonObject(), fx = new JsonObject();
         for (Item it : ForgeRegistries.ITEMS) {
             ItemStack st = new ItemStack(it);
@@ -325,7 +335,7 @@ public final class IconExport {
             say("failed", "The item pictures could not be drawn: %s", false, "too big (" + j.zip.length / 1048576 + " MB)");
             return;
         }
-        ServerUtilsNetwork.sendToServer(new IconsBeginPacket(j.ticket, j.zip.length, WebItemsUpload.sha256(j.zip), j.entries.size(), j.tabs.size(), ModList.get().size()));
+        ServerUtilsNetwork.sendToServer(new IconsBeginPacket(j.ticket, j.zip.length, WebItemsUpload.sha256(j.zip), j.entries.size(), j.list.tabs().size(), ModList.get().size()));
         say("sending", "Sending to the staff panel: %s / %s pieces", false, 0, pieces(j));
     }
 

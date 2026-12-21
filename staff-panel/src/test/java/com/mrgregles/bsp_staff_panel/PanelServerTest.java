@@ -488,6 +488,15 @@ class PanelServerTest {
         assertTrue(rem.get("ok").getAsBoolean() && !asked.get(1).has("items"), "an Owner's action needs no power mark");
         assertFalse(json(post("/api/items/add", "owner@bsp.test", o, "{\"player\":\"Vexa\",\"area\":\"inventory\",\"item\":\"no spaces here\",\"count\":1}")).get("ok").getAsBoolean(), "not an item id");
         assertFalse(json(post("/api/items/add", "owner@bsp.test", o, "{\"player\":\"Vexa\",\"area\":\"../x\",\"item\":\"diamond\",\"count\":1}")).get("ok").getAsBoolean(), "not an area");
+        // SU-259 audit: item data up to what the game servers take (65,536 characters) gets through; longer is refused by name
+        String longData = "{p:\\\"" + "x".repeat(60_000) + "\\\"}";
+        HttpResponse<String> big = post("/api/items/add", "owner@bsp.test", o, "{\"player\":\"Vexa\",\"area\":\"inventory\",\"item\":\"stone\",\"count\":1,\"snbt\":\"" + longData + "\"}");
+        assertEquals(200, big.statusCode(), "a request over the usual 16 KB is read on this route");
+        assertTrue(json(big).get("message").getAsString().contains("not one the item pictures list"), "and judged on its data (not listed here): " + big.body());
+        JsonObject tooLong = json(post("/api/items/add", "owner@bsp.test", o, "{\"player\":\"Vexa\",\"area\":\"inventory\",\"item\":\"stone\",\"count\":1,\"snbt\":\"" + "x".repeat(PanelServer.MAX_SNBT + 1) + "\"}"));
+        assertTrue(!tooLong.get("ok").getAsBoolean() && tooLong.get("message").getAsString().contains("longer than the game servers take"), "longer data: said so: " + tooLong);
+        assertEquals(400, post("/api/items/add", "owner@bsp.test", o, "{\"snbt\":\"" + "x".repeat(PanelServer.MAX_ITEM_BODY) + "\"}").statusCode(), "the route still has a limit");
+        assertEquals(400, post("/api/items/remove", "owner@bsp.test", o, "{\"hash\":\"" + "x".repeat(PanelServer.MAX_BODY) + "\"}").statusCode(), "and other routes keep theirs");
         assertFalse(json(post("/api/items/remove", "owner@bsp.test", o, "{\"player\":\"Vexa\",\"area\":\"inventory\",\"slot\":5,\"hash\":\"zz\",\"count\":1}")).get("ok").getAsBoolean(), "not a hash");
 
         assertTrue(json(post("/api/staff/action", "owner@bsp.test", o, "{\"id\":" + anaId + ",\"action\":\"items\",\"on\":false}")).get("ok").getAsBoolean());
@@ -896,6 +905,9 @@ class PanelServerTest {
         assertTrue(js.statusCode() == 200 && js.body().contains("const Offline") && !js.body().contains("innerHTML"), "the page's script is served, and sets no markup from the network");
         assertTrue(get("/", "kip@bsp.test", kip).body().contains("/static/offline.js"), "the page loads it");
         assertFalse(get("/static/players.js", "kip@bsp.test", null).body().contains("innerHTML"), "nor does the Players tab");
+        String itemsJs = get("/static/items.js", "kip@bsp.test", null).body();
+        assertTrue(!itemsJs.contains("innerHTML") && itemsJs.contains("function searchWords") && itemsJs.contains("it.big"),
+                "nor the item picker, which searches the tooltip lines and keeps back items whose data was left out (SU-259)");
         String map = get("/static/map.js", "kip@bsp.test", null).body();
         assertTrue(java.util.regex.Pattern.compile("innerHTML\\s*+=\\s*+(?!ICONS\\.)").matcher(map).results().count() == 0, "the Map tab sets markup only from its own fixed icons");
     }

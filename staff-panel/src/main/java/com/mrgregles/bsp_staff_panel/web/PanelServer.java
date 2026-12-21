@@ -56,6 +56,8 @@ public final class PanelServer {
         return https ? SECURE_COOKIE : COOKIE;
     }
     public static final int MAX_BODY = 16 * 1024, MAX_LIVE = 50;
+    /** The body of {@code /api/items/add} only: room for {@link #MAX_SNBT} characters of item data, escaped (SU-259 audit). */
+    public static final int MAX_ITEM_BODY = 256 * 1024;
     public static final long LIVE_PING_MS = 20_000L;
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
     private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self';"
@@ -901,7 +903,7 @@ public final class PanelServer {
     }
 
     private void post(HttpExchange ex, String path, AccessJwt.Identity id) throws Exception {
-        JsonObject body = body(ex);
+        JsonObject body = body(ex, path.equals("/api/items/add") ? MAX_ITEM_BODY : MAX_BODY);
         if (body == null) {
             text(ex, 400, "Refused: not a request the panel understands.");
             return;
@@ -973,10 +975,10 @@ public final class PanelServer {
         }
     }
 
-    private static JsonObject body(HttpExchange ex) throws IOException {
+    private static JsonObject body(HttpExchange ex, int max) throws IOException {
         try (InputStream in = ex.getRequestBody()) {
-            byte[] b = in.readNBytes(MAX_BODY + 1);
-            if (b.length > MAX_BODY) {
+            byte[] b = in.readNBytes(max + 1);
+            if (b.length > max) {
                 return null;
             }
             JsonElement e = JsonParser.parseString(new String(b, StandardCharsets.UTF_8));
@@ -2108,7 +2110,8 @@ public final class PanelServer {
     // ------------------------------------------------------------------ adding and removing items (SU-40; D257, D335, D339, D343)
 
     public static final long UNDO_MS = 5 * 60_000L;
-    public static final int MAX_ITEM_COUNT = 6400, MAX_SNBT = 8192;
+    /** Item data up to what the game servers give (their {@code WebItemEdits.MAX_SNBT}) and the item pictures carry (SU-258, SU-259 audit). */
+    public static final int MAX_ITEM_COUNT = 6400, MAX_SNBT = 65536;
 
     /** A change that can be undone for 5 minutes (D343): by whom, for whom, and the action that undoes it. */
     private record Undo(long account, String player, String name, JsonObject fields, long until) {
@@ -2173,8 +2176,12 @@ public final class PanelServer {
                 if (!item.contains(":")) {
                     item = "minecraft:" + item;
                 }
-                if (!item.matches("[a-z0-9_.-]{1,64}:[a-z0-9_./-]{1,128}") || snbt.length() > MAX_SNBT) {
+                if (!item.matches("[a-z0-9_.-]{1,64}:[a-z0-9_./-]{1,128}")) {
                     json(ex, 200, refused("Not an item id (such as minecraft:diamond or create:brass_ingot)."));
+                    return;
+                }
+                if (snbt.length() > MAX_SNBT) {
+                    json(ex, 200, refused("That item's data is longer than the game servers take (" + String.format(Locale.ROOT, "%,d", MAX_SNBT) + " characters): give it in game."));
                     return;
                 }
                 com.mrgregles.bsp_staff_panel.items.ItemPictures pics = pictures;
